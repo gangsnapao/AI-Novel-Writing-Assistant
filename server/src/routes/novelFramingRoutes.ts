@@ -1,6 +1,9 @@
 import type { Router } from "express";
 import type { ApiResponse } from "@ai-novel/shared/types/api";
-import type { BookFramingSuggestionInput } from "@ai-novel/shared/types/novelFraming";
+import {
+  BOOK_FRAMING_MAX_DESCRIPTION_LENGTH,
+  type BookFramingSuggestionInput,
+} from "@ai-novel/shared/types/novelFraming";
 import { z } from "zod";
 import { llmProviderSchema } from "../llm/providerSchema";
 import { validate } from "../middleware/validate";
@@ -14,7 +17,7 @@ const llmGenerateSchema = z.object({
 
 const framingSuggestSchema = llmGenerateSchema.extend({
   title: z.string().trim().max(120).optional(),
-  description: z.string().trim().max(2000).optional(),
+  description: z.string().trim().max(BOOK_FRAMING_MAX_DESCRIPTION_LENGTH).optional(),
   genreLabel: z.string().trim().max(120).optional(),
   styleTone: z.string().trim().max(120).optional(),
 }).refine((value) => Boolean(value.title?.trim() || value.description?.trim()), {

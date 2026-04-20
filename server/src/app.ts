@@ -1,4 +1,4 @@
-import "dotenv/config";
+import "./loadEnv";
 import type { Server } from "node:http";
 import os from "node:os";
 import cors from "cors";
@@ -12,6 +12,7 @@ import { loadProviderApiKeys } from "./llm/factory";
 import astrologyRouter from "./routes/astrology";
 import agentCatalogRouter from "./routes/agentCatalog";
 import agentRunsRouter from "./routes/agentRuns";
+import agentsRouter from "./Writing-Assistant/routes/agents";
 import bookAnalysisRouter from "./routes/bookAnalysis";
 import characterRouter from "./routes/character";
 import chatRouter from "./routes/chat";
@@ -27,6 +28,9 @@ import novelDecisionsRouter from "./routes/novelDecisions";
 import novelChapterSummaryRouter from "./routes/novelChapterSummary";
 import novelExportRouter from "./routes/novelExport";
 import novelWorkflowsRouter from "./routes/novelWorkflows";
+import promptsRouter from "./Writing-Assistant/routes/prompts";
+import workflowReviewsRouter from "./Writing-Assistant/routes/workflowReviews";
+import workflowsRouter from "./Writing-Assistant/routes/workflows";
 import ragRouter from "./routes/rag";
 import settingsRouter from "./routes/settings";
 import styleEngineRouter from "./routes/styleEngine";
@@ -36,6 +40,9 @@ import tasksRouter from "./routes/tasks";
 import titleLibraryRouter from "./routes/titleLibrary";
 import worldRouter from "./routes/world";
 import writingFormulaRouter from "./routes/writingFormula";
+import { AgentRegistryService } from "./Writing-Assistant/agents/registry/AgentRegistryService";
+import { WorkflowSeedService } from "./Writing-Assistant/workflows/services/workflowSeedService";
+import { ensureAssetTransferPersistence } from "./db/assetTransferPersistenceCompat";
 import { novelEventBus, registerNovelEventHandlers } from "./events";
 import { bookAnalysisService } from "./services/bookAnalysis/BookAnalysisService";
 import { ragServices } from "./services/rag";
@@ -49,6 +56,8 @@ import { initializeRagSettingsCompatibility } from "./services/settings/RagCompa
 
 registerNovelEventHandlers(novelEventBus);
 const novelPipelineRuntimeService = new NovelPipelineRuntimeService();
+const agentRegistryService = new AgentRegistryService();
+const workflowSeedService = new WorkflowSeedService();
 
 morgan.token("error-message", (_req, res) => {
   const response = res as typeof res & {
@@ -106,6 +115,7 @@ export function createApp() {
   app.use(express.json({ limit: jsonBodyLimit }));
 
   app.use("/api/health", healthRouter);
+  app.use("/api/agents", agentsRouter);
   app.use("/api/agent-catalog", agentCatalogRouter);
   app.use("/api/agent-runs", agentRunsRouter);
   app.use("/api/book-analysis", bookAnalysisRouter);
@@ -119,6 +129,9 @@ export function createApp() {
   app.use("/api/novels", novelRouter);
   app.use("/api/novels/director", novelDirectorRouter);
   app.use("/api/novel-workflows", novelWorkflowsRouter);
+  app.use("/api/prompts", promptsRouter);
+  app.use("/api/workflows", workflowsRouter);
+  app.use("/api/workflows", workflowReviewsRouter);
   app.use("/api/novels", novelDecisionsRouter);
   app.use("/api/novels", novelChapterSummaryRouter);
   app.use("/api/novels", novelExportRouter);
@@ -205,23 +218,46 @@ function logServerReady(host: string, port: number): void {
   }
 }
 
+async function prepareStartupData(): Promise<void> {
+  try {
+    await loadProviderApiKeys();
+  } catch (error) {
+    console.warn("数据库中的模型密钥加载失败，已回退到环境变量。", error);
+  }
+
+  try {
+    const systemResourceReport = await ensureSystemResourceStarterData();
+    if (hasSystemResourceBootstrapChanges(systemResourceReport)) {
+      console.log("[server] built-in creative resources bootstrapped.", systemResourceReport);
+    }
+  } catch (error) {
+    console.warn("Failed to bootstrap built-in creative resources.", error);
+  }
+
+  try {
+    await agentRegistryService.ensureBuiltInProfiles();
+  } catch (error) {
+    console.warn("Failed to ensure built-in agent profiles.", error);
+  }
+
+  try {
+    await workflowSeedService.ensureSystemTemplates();
+  } catch (error) {
+    console.warn("Failed to ensure system workflow templates.", error);
+  }
+
+  try {
+    await ensureAssetTransferPersistence();
+  } catch (error) {
+    console.warn("Failed to ensure asset transfer persistence compatibility.", error);
+  }
+}
+
 function initializeBackgroundServices(): void {
   ragServices.ragWorker.start();
   const recoveryInitialization = recoveryTaskService.initializePendingRecoveries();
 
-  void loadProviderApiKeys().catch((error) => {
-    console.warn("数据库中的模型密钥加载失败，已回退到环境变量。", error);
-  });
-
-  void ensureSystemResourceStarterData()
-    .then((systemResourceReport) => {
-      if (hasSystemResourceBootstrapChanges(systemResourceReport)) {
-        console.log("[server] built-in creative resources bootstrapped.", systemResourceReport);
-      }
-    })
-    .catch((error) => {
-      console.warn("Failed to bootstrap built-in creative resources.", error);
-    });
+  void prepareStartupData();
 
   void recoveryInitialization
     .then(() => {

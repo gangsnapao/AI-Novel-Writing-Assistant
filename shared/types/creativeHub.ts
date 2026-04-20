@@ -1,4 +1,5 @@
 import type { FailureDiagnostic } from "./agent";
+import type { WritingAssistantAssetType } from "./Writing-Assistant/assetTransfer";
 
 export type CreativeHubThreadStatus = "idle" | "busy" | "interrupted" | "error";
 export type CreativeHubTurnStatus = "running" | "succeeded" | "interrupted" | "failed" | "cancelled";
@@ -133,10 +134,26 @@ export interface CreativeHubTurnSummary {
   nextSuggestion: string;
 }
 
+export interface CreativeHubIncomingAssetSummary {
+  draftAssetId: string;
+  sourcePackageId: string;
+  assetType: WritingAssistantAssetType;
+  title: string;
+  sourceWorkflowRunId: string;
+  sourceStepId: string;
+  targetNovelId?: string | null;
+  targetWorldId?: string | null;
+  targetChapterId?: string | null;
+  receivedAt: string;
+}
+
 export interface CreativeHubThreadMetadata {
   productionStatus?: CreativeHubProductionStatus | null;
   novelSetup?: CreativeHubNovelSetupStatus | null;
   latestTurnSummary?: CreativeHubTurnSummary | null;
+  latestIncomingAsset?: CreativeHubIncomingAssetSummary | null;
+  incomingAssetCount?: number | null;
+  assetCountsByType?: Partial<Record<WritingAssistantAssetType, number>> | null;
   [key: string]: unknown;
 }
 

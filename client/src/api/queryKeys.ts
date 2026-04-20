@@ -94,11 +94,23 @@ export const queryKeys = {
     list: (params: string) => ["agent-runs", "list", params] as const,
     detail: (id: string) => ["agent-runs", "detail", id] as const,
   },
+  writingAssistant: {
+    workflows: ["writing-assistant", "workflows"] as const,
+    workflowDetail: (id: string) => ["writing-assistant", "workflow-detail", id] as const,
+    runDetail: (id: string) => ["writing-assistant", "run-detail", id] as const,
+    assetPackage: (id: string) => ["writing-assistant", "asset-package", id] as const,
+    agents: ["writing-assistant", "agents"] as const,
+    prompts: ["writing-assistant", "prompts"] as const,
+    promptBindings: (promptId: string) => ["writing-assistant", "prompt-bindings", promptId] as const,
+    composePreview: (params: string) => ["writing-assistant", "compose-preview", params] as const,
+  },
   agentCatalog: ["agent-catalog"] as const,
   creativeHub: {
     threads: ["creative-hub", "threads"] as const,
     state: (threadId: string) => ["creative-hub", "state", threadId] as const,
     history: (threadId: string) => ["creative-hub", "history", threadId] as const,
+    assets: (threadId: string) => ["creative-hub", "assets", threadId] as const,
+    applyRecords: (threadId: string) => ["creative-hub", "apply-records", threadId] as const,
   },
   settings: {
     apiKeys: ["settings", "api-keys"] as const,

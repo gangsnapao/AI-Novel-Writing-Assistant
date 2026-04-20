@@ -43,16 +43,28 @@ export async function collectStream(stream: AsyncIterable<BaseMessageChunk>): Pr
 
 export function parseStructuredOutline(raw: string): Array<{ order: number; title: string; summary: string }> {
   const parsed = JSON.parse(raw) as unknown;
-  if (!Array.isArray(parsed)) {
+  const chapters = Array.isArray(parsed)
+    ? parsed
+    : parsed && typeof parsed === "object" && Array.isArray((parsed as { volumes?: unknown }).volumes)
+      ? (parsed as { volumes: Array<{ chapters?: unknown }> }).volumes.flatMap((volume) =>
+          Array.isArray(volume?.chapters) ? volume.chapters : [],
+        )
+      : null;
+
+  if (!chapters) {
     throw new Error("结构化大纲不是数组。");
   }
-  return parsed
+  return chapters
     .map((item) => {
       if (!item || typeof item !== "object" || Array.isArray(item)) {
         return null;
       }
       const record = item as Record<string, unknown>;
-      const order = typeof record.chapter === "number"
+      const order = typeof record.order === "number"
+        ? record.order
+        : typeof record.order === "string"
+          ? Number(record.order)
+          : typeof record.chapter === "number"
         ? record.chapter
         : typeof record.chapter === "string"
           ? Number(record.chapter)

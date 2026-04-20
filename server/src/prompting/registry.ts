@@ -38,6 +38,58 @@ const promptAssetLoaderByKey = createPromptAssetLoaderRegistry([
     load: () => require("./prompts/agent/runtime.prompts").runtimeSetupIdeationPrompt as UnknownPromptAsset,
   },
   {
+    key: "creative_hub.asset.normalize@v1",
+    load: () => require("./prompts/creativeHub/assetRefine.prompts").creativeHubAssetNormalizePrompt as UnknownPromptAsset,
+  },
+  {
+    key: "workflow.agent.planner@v1",
+    load: () => require("./prompts/Writing-Assistant/agents/agentWorkflow.prompts").workflowPlannerAgentPrompt as UnknownPromptAsset,
+  },
+  {
+    key: "workflow.agent.world@v1",
+    load: () => require("./prompts/Writing-Assistant/agents/agentWorkflow.prompts").workflowWorldAgentPrompt as UnknownPromptAsset,
+  },
+  {
+    key: "workflow.agent.character@v1",
+    load: () => require("./prompts/Writing-Assistant/agents/agentWorkflow.prompts").workflowCharacterAgentPrompt as UnknownPromptAsset,
+  },
+  {
+    key: "workflow.agent.writer@v1",
+    load: () => require("./prompts/Writing-Assistant/agents/agentWorkflow.prompts").workflowWriterAgentPrompt as UnknownPromptAsset,
+  },
+  {
+    key: "workflow.agent.critic@v1",
+    load: () => require("./prompts/Writing-Assistant/agents/agentWorkflow.prompts").workflowCriticAgentPrompt as UnknownPromptAsset,
+  },
+  {
+    key: "workflow.agent.continuity@v1",
+    load: () => require("./prompts/Writing-Assistant/agents/agentWorkflow.prompts").workflowContinuityAgentPrompt as UnknownPromptAsset,
+  },
+  {
+    key: "workflow.agent.style@v1",
+    load: () => require("./prompts/Writing-Assistant/agents/agentWorkflow.prompts").workflowStyleAgentPrompt as UnknownPromptAsset,
+  },
+  {
+    key: "workflow.idea_refine@v1",
+    load: () => require("./prompts/Writing-Assistant/workflow/workflow.prompts").workflowIdeaRefinePrompt as UnknownPromptAsset,
+  },
+  {
+    key: "workflow.world_build@v1",
+    load: () => require("./prompts/Writing-Assistant/workflow/workflow.prompts").workflowWorldBuildPrompt as UnknownPromptAsset,
+  },
+  {
+    key: "workflow.multi_agent.draft@v1",
+    load: () => require("./prompts/Writing-Assistant/workflow/workflow.prompts").workflowMultiAgentDraftPrompt as UnknownPromptAsset,
+  },
+  {
+    key: "workflow.multi_agent.review@v1",
+    load: () => require("./prompts/Writing-Assistant/workflow/workflow.prompts").workflowMultiAgentReviewPrompt as UnknownPromptAsset,
+  },
+  {
+    key: "workflow.multi_agent.aggregate@v1",
+    load: () => require("./prompts/Writing-Assistant/workflow/workflow.prompts").workflowMultiAgentAggregatePrompt as UnknownPromptAsset,
+  },
+  {
     key: "audit.chapter.full@v2",
     load: () => require("./prompts/audit/audit.prompts").auditChapterPrompt as UnknownPromptAsset,
   },

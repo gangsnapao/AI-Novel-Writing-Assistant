@@ -204,6 +204,93 @@ enum NovelWorkflowTaskStatus {
   cancelled
 }
 
+enum WorkflowTemplateScope {
+  system
+  user
+}
+
+enum WorkflowTemplateStatus {
+  draft
+  published
+}
+
+enum WorkflowNodeType {
+  llm_task
+  review_gate
+  multi_agent_task
+}
+
+enum WorkflowRunStatus {
+  pending
+  running
+  waiting_review
+  failed
+  completed
+  cancelled
+}
+
+enum WorkflowStepStatus {
+  pending
+  running
+  waiting_review
+  failed
+  completed
+  cancelled
+  skipped
+}
+
+enum WorkflowReviewPolicy {
+  none
+  optional
+  required
+  on_fail
+}
+
+enum WorkflowInputPolicy {
+  project_brief_only
+  idea_plus_project_context
+  world_plus_story_frame
+  full_project_context
+  chapter_context_only
+}
+
+enum WritingAssistantAssetType {
+  world_package
+  character_package
+  chapter_package
+}
+
+enum WritingAssistantAssetPackageStatus {
+  draft
+  sent_to_hub
+  in_refinement
+  approved_for_apply
+  applied
+  rejected
+}
+
+enum WorkflowReviewStatus {
+  pending
+  approved
+  rejected
+}
+
+enum PromptTemplateScope {
+  system
+  user
+}
+
+enum PromptTemplateStatus {
+  active
+  disabled
+}
+
+enum PromptBindingTargetType {
+  agent
+  workflow_node
+  project
+}
+
 enum AgentStepType {
   planning
   tool_call
@@ -234,6 +321,16 @@ enum CreativeHubThreadStatus {
   busy
   interrupted
   error
+}
+
+enum CreativeHubDraftAssetStatus {
+  incoming
+  ready_for_refinement
+  refining
+  refined
+  approved_for_apply
+  applied
+  rejected
 }
 
 enum StoryPlanLevel {
@@ -1236,6 +1333,229 @@ model AgentRun {
   @@index([sessionId, createdAt])
 }
 
+model WorkflowTemplate {
+  id                    String                 @id @default(cuid())
+  key                   String                 @unique
+  name                  String
+  description           String?
+  scope                 WorkflowTemplateScope  @default(user)
+  status                WorkflowTemplateStatus @default(draft)
+  isSystem              Boolean                @default(false)
+  tagsJson              String?
+  draftDefinitionJson   String
+  publishedDefinitionJson String?
+  latestVersion         Int?
+  publishedVersionId    String?
+  publishedVersion      WorkflowVersion?       @relation("PublishedWorkflowVersion", fields: [publishedVersionId], references: [id], onDelete: SetNull)
+  versions              WorkflowVersion[]      @relation("WorkflowTemplateVersions")
+  runs                  WorkflowRun[]
+  createdAt             DateTime               @default(now())
+  updatedAt             DateTime               @updatedAt
+
+  @@index([scope, status, updatedAt])
+  @@index([isSystem, status, updatedAt])
+}
+
+model WorkflowVersion {
+  id              String             @id @default(cuid())
+  templateId      String
+  version         Int
+  definitionJson  String
+  note            String?
+  template        WorkflowTemplate   @relation("WorkflowTemplateVersions", fields: [templateId], references: [id], onDelete: Cascade)
+  publishedBy     WorkflowTemplate[] @relation("PublishedWorkflowVersion")
+  runs            WorkflowRun[]
+  createdAt       DateTime           @default(now())
+
+  @@unique([templateId, version])
+  @@index([templateId, createdAt])
+}
+
+model AgentProfile {
+  id                    String            @id @default(cuid())
+  key                   String            @unique
+  name                  String
+  role                  String
+  description           String
+  defaultModelRoute     String
+  defaultPromptAssetKey String?
+  allowedNodeTypesJson  String
+  toolCapabilitiesJson  String?
+  isSystem              Boolean           @default(false)
+  isActive              Boolean           @default(true)
+  steps                 WorkflowRunStep[] @relation("WorkflowRunStepAgentProfile")
+  createdAt             DateTime          @default(now())
+  updatedAt             DateTime          @updatedAt
+
+  @@index([isSystem, isActive, updatedAt])
+}
+
+model PromptTemplate {
+  id          String              @id @default(cuid())
+  key         String?             @unique
+  name        String
+  description String?
+  scope       PromptTemplateScope @default(user)
+  status      PromptTemplateStatus @default(active)
+  content     String
+  bindings    PromptBinding[]
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+
+  @@index([scope, status, updatedAt])
+}
+
+model PromptBinding {
+  id               String                  @id @default(cuid())
+  promptTemplateId String
+  targetType       PromptBindingTargetType
+  targetId         String
+  enabled          Boolean                 @default(true)
+  priority         Int                     @default(100)
+  promptTemplate   PromptTemplate          @relation(fields: [promptTemplateId], references: [id], onDelete: Cascade)
+  steps            WorkflowRunStep[]       @relation("WorkflowRunStepPromptBinding")
+  createdAt        DateTime                @default(now())
+  updatedAt        DateTime                @updatedAt
+
+  @@index([promptTemplateId])
+  @@index([targetType, targetId, enabled, priority])
+}
+
+model WorkflowRun {
+  id                   String            @id @default(cuid())
+  templateId           String
+  workflowVersionId    String?
+  status               WorkflowRunStatus @default(pending)
+  templateName         String
+  currentNodeId        String?
+  projectId            String?
+  runtimePromptOverride String?
+  inputJson            String?
+  outputJson           String?
+  contextJson          String?
+  timelineJson         String?
+  error                String?
+  template             WorkflowTemplate  @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  workflowVersion      WorkflowVersion?  @relation(fields: [workflowVersionId], references: [id], onDelete: SetNull)
+  steps                WorkflowRunStep[]
+  reviewRecords        ReviewRecord[]
+  savedResults         WorkflowSavedResult[]
+  assetPackages        WritingAssistantAssetPackage[]
+  startedAt            DateTime?
+  finishedAt           DateTime?
+  createdAt            DateTime          @default(now())
+  updatedAt            DateTime          @updatedAt
+
+  @@index([templateId, createdAt])
+  @@index([workflowVersionId])
+  @@index([status, updatedAt])
+  @@index([projectId, createdAt])
+}
+
+model WorkflowRunStep {
+  id                   String               @id @default(cuid())
+  runId                String
+  seq                  Int
+  nodeId               String
+  nodeName             String
+  nodeType             WorkflowNodeType
+  status               WorkflowStepStatus   @default(pending)
+  agentProfileId       String?
+  promptBindingId      String?
+  inputPolicy          WorkflowInputPolicy?
+  reviewPolicy         WorkflowReviewPolicy @default(none)
+  inputSnapshotJson    String?
+  outputSnapshotJson   String?
+  composedPrompt       String?
+  composedPromptMetaJson String?
+  provider             String?
+  model                String?
+  summary              String?
+  issuesJson           String?
+  error                String?
+  retryCount           Int                  @default(0)
+  run                  WorkflowRun          @relation(fields: [runId], references: [id], onDelete: Cascade)
+  agentProfile         AgentProfile?        @relation("WorkflowRunStepAgentProfile", fields: [agentProfileId], references: [id], onDelete: SetNull)
+  promptBinding        PromptBinding?       @relation("WorkflowRunStepPromptBinding", fields: [promptBindingId], references: [id], onDelete: SetNull)
+  reviewRecords        ReviewRecord[]
+  savedResults         WorkflowSavedResult[]
+  assetPackages        WritingAssistantAssetPackage[]
+  startedAt            DateTime?
+  finishedAt           DateTime?
+  createdAt            DateTime             @default(now())
+  updatedAt            DateTime             @updatedAt
+
+  @@unique([runId, seq])
+  @@index([runId, nodeId])
+  @@index([status, updatedAt])
+  @@index([agentProfileId])
+  @@index([promptBindingId])
+}
+
+model WorkflowSavedResult {
+  id                String          @id @default(cuid())
+  runId             String
+  stepId            String
+  stepSeq           Int
+  stepNodeId        String
+  stepNodeName      String
+  agentProfileId    String?
+  title             String
+  note              String?
+  summary           String?
+  outputSnapshotJson String?
+  composedPrompt    String?
+  run               WorkflowRun     @relation(fields: [runId], references: [id], onDelete: Cascade)
+  step              WorkflowRunStep @relation(fields: [stepId], references: [id], onDelete: Cascade)
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  @@index([runId, createdAt])
+  @@index([stepId, createdAt])
+}
+
+model WritingAssistantAssetPackage {
+  id                      String                             @id @default(cuid())
+  workflowRunId           String
+  workflowRunStepId       String
+  assetType               WritingAssistantAssetType
+  title                   String
+  summary                 String?
+  payloadJson             String
+  recommendedBindingsJson String?
+  status                  WritingAssistantAssetPackageStatus @default(draft)
+  sentThreadId            String?
+  workflowRun             WorkflowRun                        @relation(fields: [workflowRunId], references: [id], onDelete: Cascade)
+  workflowRunStep         WorkflowRunStep                    @relation(fields: [workflowRunStepId], references: [id], onDelete: Cascade)
+  draftAssets             CreativeHubDraftAsset[]
+  createdAt               DateTime                           @default(now())
+  updatedAt               DateTime                           @updatedAt
+
+  @@unique([workflowRunStepId, assetType])
+  @@index([workflowRunId])
+  @@index([workflowRunStepId])
+  @@index([assetType])
+  @@index([status])
+}
+
+model ReviewRecord {
+  id            String               @id @default(cuid())
+  runId         String
+  stepId        String
+  policy        WorkflowReviewPolicy
+  status        WorkflowReviewStatus @default(pending)
+  decisionNote  String?
+  retryStrategy String?
+  reviewer      String?
+  run           WorkflowRun          @relation(fields: [runId], references: [id], onDelete: Cascade)
+  step          WorkflowRunStep      @relation(fields: [stepId], references: [id], onDelete: Cascade)
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @updatedAt
+
+  @@index([runId, status, createdAt])
+  @@index([stepId, status, createdAt])
+}
+
 model AgentStep {
   id             String          @id @default(cuid())
   runId          String
@@ -1297,6 +1617,8 @@ model CreativeHubThread {
   resourceBindingsJson String?
   metadataJson     String?
   checkpoints      CreativeHubCheckpoint[]
+  draftAssets      CreativeHubDraftAsset[]
+  applyRecords     CreativeHubApplyRecord[]
   createdAt        DateTime                @default(now())
   updatedAt        DateTime                @updatedAt
 
@@ -1320,6 +1642,51 @@ model CreativeHubCheckpoint {
 
   @@unique([threadId, checkpointId])
   @@index([threadId, createdAt])
+}
+
+model CreativeHubDraftAsset {
+  id                    String                  @id @default(cuid())
+  threadId              String
+  sourcePackageId       String
+  assetType             WritingAssistantAssetType
+  title                 String
+  summary               String?
+  normalizedPayloadJson String?
+  mergeNotes            String?
+  targetNovelId         String?
+  targetWorldId         String?
+  targetChapterId       String?
+  status                CreativeHubDraftAssetStatus @default(incoming)
+  thread                CreativeHubThread       @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  sourcePackage         WritingAssistantAssetPackage @relation(fields: [sourcePackageId], references: [id], onDelete: Cascade)
+  applyRecords          CreativeHubApplyRecord[]
+  createdAt             DateTime                @default(now())
+  updatedAt             DateTime                @updatedAt
+
+  @@unique([threadId, sourcePackageId])
+  @@index([threadId, createdAt])
+  @@index([sourcePackageId])
+  @@index([status])
+}
+
+model CreativeHubApplyRecord {
+  id                 String               @id @default(cuid())
+  threadId           String
+  draftAssetId       String
+  assetType          WritingAssistantAssetType
+  targetType         String
+  targetId           String
+  action             String
+  diffSummary        String
+  beforeSnapshotJson String?
+  afterSnapshotJson  String?
+  createdBy          String?
+  thread             CreativeHubThread    @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  draftAsset         CreativeHubDraftAsset @relation(fields: [draftAssetId], references: [id], onDelete: Cascade)
+  createdAt          DateTime             @default(now())
+
+  @@index([threadId, createdAt])
+  @@index([draftAssetId])
 }
 
 model StorylineVersion {

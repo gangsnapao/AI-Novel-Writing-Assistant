@@ -19,6 +19,27 @@ export const apiClient = axios.create({
   timeout: API_TIMEOUT_MS,
 });
 
+const ERROR_TOAST_DEDUPE_WINDOW_MS = 8_000;
+const recentErrorToastAtByKey = new Map<string, number>();
+
+function shouldShowErrorToast(title: string, description?: string): boolean {
+  const now = Date.now();
+  const key = `${title}::${description ?? ""}`;
+  const previousAt = recentErrorToastAtByKey.get(key) ?? 0;
+  if (now - previousAt < ERROR_TOAST_DEDUPE_WINDOW_MS) {
+    return false;
+  }
+  recentErrorToastAtByKey.set(key, now);
+  if (recentErrorToastAtByKey.size > 100) {
+    for (const [entryKey, entryAt] of recentErrorToastAtByKey.entries()) {
+      if (now - entryAt > ERROR_TOAST_DEDUPE_WINDOW_MS * 2) {
+        recentErrorToastAtByKey.delete(entryKey);
+      }
+    }
+  }
+  return true;
+}
+
 apiClient.interceptors.response.use(
   (response) => response,
   (error: AxiosError<ApiResponse<unknown>>) => {
@@ -38,6 +59,16 @@ apiClient.interceptors.response.use(
     }
 
     if (!status || !silentErrorStatuses.includes(status)) {
+      const shouldToast = shouldShowErrorToast(title, description);
+      if (!shouldToast) {
+        const message = description ? `${title} ${description}` : title;
+        const normalizedError = new Error(
+          message,
+        ) as ApiHttpError;
+        normalizedError.status = status;
+        normalizedError.details = error.response?.data;
+        return Promise.reject(normalizedError);
+      }
       if (description) {
         toast.error(title, { description });
       } else {

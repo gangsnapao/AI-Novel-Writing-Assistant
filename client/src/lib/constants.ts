@@ -45,20 +45,20 @@ function resolveApiBaseUrl(): string {
     return "/api";
   }
 
-  const inferredBaseUrl = `${window.location.protocol}//${window.location.hostname}:3000/api`;
   if (!configuredBaseUrl) {
-    return inferredBaseUrl;
+    return "/api";
   }
 
   try {
     const parsed = new URL(configuredBaseUrl, window.location.origin);
-    if (!isLoopbackHost(parsed.hostname) || isLoopbackHost(window.location.hostname)) {
-      return trimTrailingSlash(parsed.toString());
+    const isConfiguredLoopback = isLoopbackHost(parsed.hostname);
+    const isCurrentLoopback = isLoopbackHost(window.location.hostname);
+
+    // In local development, keep browser requests same-origin and let Vite proxy to the backend.
+    if (isConfiguredLoopback || isCurrentLoopback) {
+      return "/api";
     }
-    parsed.hostname = window.location.hostname;
-    if (!parsed.port) {
-      parsed.port = "3000";
-    }
+
     return trimTrailingSlash(parsed.toString());
   } catch {
     return configuredBaseUrl;

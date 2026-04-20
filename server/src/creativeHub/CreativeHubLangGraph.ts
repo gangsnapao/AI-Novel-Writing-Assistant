@@ -47,6 +47,7 @@ export class CreativeHubLangGraph {
   private readonly executor = new RunExecutionService(this.store);
 
   private readonly invocations = new Map<string, CreativeHubGraphInvocation>();
+  private readonly activeRunIds = new Set<string>();
 
   private readonly graph = new StateGraph(CreativeHubGraphState)
     .addNode("bind_context", this.bindContextNode.bind(this))
@@ -86,6 +87,7 @@ export class CreativeHubLangGraph {
     state: CreativeHubGraphStateValue,
     callbacks?: AgentRuntimeCallbacks,
   ): Promise<void> {
+    this.activeRunIds.delete(runId);
     await this.store.updateRun(runId, {
       status: "failed",
       currentStep: "failed",
@@ -138,6 +140,7 @@ export class CreativeHubLangGraph {
         messages: state.runtimeMessages,
       }),
     });
+    this.activeRunIds.add(run.id);
 
     await this.store.updateRun(run.id, {
       status: "running",
@@ -474,7 +477,24 @@ export class CreativeHubLangGraph {
       novelId: resourceBindings.novelId ?? undefined,
       limit: 10,
     });
-    const blockingRun = activeRuns.find((item) => item.status === "running" || item.status === "waiting_approval");
+    const runningRun = activeRuns.find((item) => item.status === "running");
+    if (runningRun && !this.activeRunIds.has(runningRun.id)) {
+      await this.store.updateRun(runningRun.id, {
+        status: "failed",
+        currentStep: "failed",
+        currentAgent: runningRun.currentAgent ?? "Planner",
+        error: "检测到遗留的运行记录，已在新的创造中枢请求前自动回收。",
+        finishedAt: new Date(),
+      });
+    }
+    const refreshedRuns = runningRun && !this.activeRunIds.has(runningRun.id)
+      ? await this.store.listRuns({
+        sessionId: `creative_hub_${input.threadId}`,
+        novelId: resourceBindings.novelId ?? undefined,
+        limit: 10,
+      })
+      : activeRuns;
+    const blockingRun = refreshedRuns.find((item) => item.status === "running" || item.status === "waiting_approval");
     if (blockingRun) {
       throw new Error(
         blockingRun.status === "waiting_approval"
@@ -508,6 +528,9 @@ export class CreativeHubLangGraph {
         diagnostics: undefined,
         turnSummary: null,
       });
+      if (result.runId) {
+        this.activeRunIds.delete(result.runId);
+      }
 
       return {
         runId: result.runId,

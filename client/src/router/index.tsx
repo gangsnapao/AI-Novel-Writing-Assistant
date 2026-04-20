@@ -1,4 +1,4 @@
-import { lazy } from "react";
+import { Suspense, lazy } from "react";
 import type { RouteObject } from "react-router-dom";
 import { Navigate, useRoutes } from "react-router-dom";
 import AppLayout from "@/components/layout/AppLayout";
@@ -25,6 +25,19 @@ const WorldWorkspace = lazy(() => import("@/pages/worlds/WorldWorkspace"));
 const WritingFormulaPage = lazy(() => import("@/pages/writingFormula/WritingFormulaPage"));
 const CharacterLibrary = lazy(() => import("@/pages/characters/CharacterLibrary"));
 
+const WritingAssistantPage = lazy(() => import("@/pages/Writing-Assistant/WritingAssistantPage"));
+const WorkflowTemplatesPage = lazy(() => import("@/pages/Writing-Assistant/WorkflowTemplatesPage"));
+const ReadyWorkflowsPage = lazy(() => import("@/pages/Writing-Assistant/ReadyWorkflowsPage"));
+const WorkflowRunDetailPage = lazy(() => import("@/pages/Writing-Assistant/WorkflowRunDetailPage"));
+
+function withSuspense(element: React.ReactNode) {
+  return (
+    <Suspense fallback={<div className="p-6 text-sm text-muted-foreground">页面加载中...</div>}>
+      {element}
+    </Suspense>
+  );
+}
+
 const routes: RouteObject[] = [
   {
     path: "/",
@@ -36,6 +49,19 @@ const routes: RouteObject[] = [
       { path: "novels/:id/edit", element: <NovelEdit /> },
       { path: "novels/:id/chapters/:chapterId", element: <NovelChapterEdit /> },
       { path: "creative-hub", element: <CreativeHubPage /> },
+      {
+        path: "writing-assistant",
+        element: withSuspense(<WritingAssistantPage />),
+        children: [
+          { index: true, element: <Navigate to="builder" replace /> },
+          { path: "builder", element: withSuspense(<WorkflowTemplatesPage />) },
+          { path: "ready", element: withSuspense(<ReadyWorkflowsPage />) },
+          { path: "workflows", element: <Navigate to="/writing-assistant/builder" replace /> },
+          { path: "runs/:runId", element: withSuspense(<WorkflowRunDetailPage />) },
+          { path: "agents", element: <Navigate to="/writing-assistant/builder" replace /> },
+          { path: "prompts", element: <Navigate to="/writing-assistant/builder" replace /> },
+        ],
+      },
       { path: "chat-legacy", element: <ChatPage /> },
       { path: "chat", element: <Navigate to="/creative-hub" replace /> },
       { path: "book-analysis", element: <BookAnalysisPage /> },

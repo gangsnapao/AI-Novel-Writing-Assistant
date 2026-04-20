@@ -2,7 +2,7 @@
 一个面向长篇小说创作的 AI Native 开源项目。
 
 当前开发主线：
-`Creative Hub + 自动导演开书 + 整本生产主链 + 写法引擎`
+`Creative Hub + 创作助手流程编排 + 自动导演开书 + 整本生产主链 + 写法引擎`
 
 ![Monorepo](https://img.shields.io/badge/Monorepo-pnpm%20workspace-3C873A)
 ![Frontend](https://img.shields.io/badge/Frontend-React%20%2B%20Vite-61DAFB)
@@ -86,7 +86,14 @@
 - 拆书结果可以继续发布到知识库，再回灌到续写、规划和正文生成；知识库本身也已经支持文档管理、向量检索、关键词检索和重建任务追踪。
 - 换句话说，这一块现在已经开始像“长期记忆系统”，而不是做完一次设定就丢在那里的资料堆。
 
-### 6. 模型路由与本地运行
+### 6. 创作助手流程编排
+
+- 新增 `创作助手` 工作台，已经把“流程搭建”和“直接使用流程”两条路径做成了用户可直接理解的入口，不再要求先分别理解底层 agent、prompt 和 workflow 表结构。
+- 在流程搭建页里，可以围绕输入、角色顺序、步骤职责和提示词绑定去拼出一条多步骤协作流程；发布后，又能直接切到“现成流程”模式，把它当成创作工具来运行。
+- 工作流运行页已经支持查看每一步状态、保留保存结果、审批 review gate，并把产出导成可继续处理的资产包，这让它开始真正接到现有创作链路上，而不只是一个孤立的实验面板。
+- 资产包链路在发送到 `Creative Hub` 前会保留摘要、结构化草稿、原始输出快照和附带 metadata，后续继续精修或挂接到小说 / 世界观 / 章节资源时更不容易丢上下文。
+
+### 7. 模型路由与本地运行
 
 - 已经支持 OpenAI、DeepSeek、SiliconFlow、xAI 等多提供商配置，规划、正文、审阅这些链路可以按路由拆开配。
 - 前后端已经完成 Monorepo 拆分，适合本地持续开发，也比较适合继续往 Prompt Registry、Workflow Registry 和 Runtime 这条路上扩。
@@ -128,6 +135,9 @@
 - 章节写作上下文开始按“初稿 / 增补 / 审校 / 修复”阶段区别装配，卷窗口、伏笔账本、最近章节摘要和风格约束不会再在每一轮都一股脑塞满。长篇连续写作时，AI 更容易把注意力放回当前章真正要推进的任务。
 - 小说编辑页里的 AI 接管提示改得更贴近真实状态了。像“等待确认”与“需要处理重规划”现在会分开显示；章节待修时也不会再把“继续编辑”错误变成被动卡死，结果区可以直接一键修复，接管完成后也能主动退出当前导演提示。
 - 项目设定页把标题辅助入口收回到了标题字段旁的“标题快速选填”；下方折叠区不再重复放一套标题工坊，而是只保留写法确认和本书世界边界整理，开书时的操作更聚焦。
+- `创作助手` 已接进主导航和主运行链路。现在可以从流程搭建、现成流程使用、运行详情、Review Gate 到资产包回流 `Creative Hub` 走完整一条用户向路径，资产也会继续保留摘要、结构化草稿、原始输出快照和 metadata。
+- 服务启动时会补齐内置角色档案、系统工作流模板和资产包持久化兼容层，第一次切到 `创作助手` 或继续把结果发送回现有创作链路时，不需要再手工补初始化数据。
+- macOS 启动脚本 `start-ai-novel.command` 也补上了项目目录识别与 Docker 版 Qdrant 自启动；脚本放在仓库根目录或仓库上一级目录时，都能直接拉起本地开发服务并打开 `http://localhost:3002`。
 
 ## Windows 桌面版
 
@@ -385,7 +395,7 @@ http(s)://当前页面 hostname:3000/api
 ```
 
 这也包括“同一台机器启动服务，然后用局域网 IP 在别的设备上访问”的场景。
-例如页面开在 `http://192.168.0.37:5173`，前端默认会自动把 API 指到：
+例如页面开在 `http://192.168.0.37:3002`，前端默认会自动把 API 指到：
 
 ```text
 http://192.168.0.37:3000/api
@@ -438,12 +448,18 @@ Copy-Item client/.env.example client/.env
 pnpm dev
 ```
 
+如果你在 macOS 上更习惯双击启动，也可以直接运行根目录里的：
+
+```bash
+./start-ai-novel.command
+```
+
 如果你已经复制好了 `server/.env` 和 `client/.env`，默认就是直接运行这一条。
 不需要在首次启动前手动再执行 `prisma generate`、`prisma db push` 或 `pnpm db:migrate`。
 
 默认情况下：
 
-- 前端：`http://localhost:5173`
+- 前端：`http://localhost:3002`
 - 后端：`http://localhost:3000`
 - API：`http://localhost:3000/api`
 
@@ -452,9 +468,9 @@ pnpm dev
 
 建议第一次启动后先做这几步：
 
-1. 打开 `http://localhost:5173/settings`，至少配置一组可用的模型供应商 API Key
-2. 打开 `http://localhost:5173/settings/model-routes`，检查各任务实际使用的模型路由
-3. 如果要启用知识库，打开 `http://localhost:5173/knowledge?tab=settings`，保存 Embedding / Collection 设置
+1. 打开 `http://localhost:3002/settings`，至少配置一组可用的模型供应商 API Key
+2. 打开 `http://localhost:3002/settings/model-routes`，检查各任务实际使用的模型路由
+3. 如果要启用知识库，打开 `http://localhost:3002/knowledge?tab=settings`，保存 Embedding / Collection 设置
 
 ### 4. 如果你使用 Qdrant Cloud
 

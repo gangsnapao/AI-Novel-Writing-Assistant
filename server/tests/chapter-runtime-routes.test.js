@@ -228,6 +228,8 @@ test("runtime chapter route emits runtime_package before done", async () => {
       },
       body: JSON.stringify({
         taskStyleProfileId: "style-task-1",
+        targetWordCount: 4200,
+        enforceTargetWordCount: true,
       }),
     });
     assert.equal(response.status, 200);
@@ -242,6 +244,8 @@ test("runtime chapter route emits runtime_package before done", async () => {
     assert.ok(text.includes("\"openConflicts\""));
     assert.ok(text.indexOf("\"type\":\"runtime_package\"") < text.indexOf("\"type\":\"done\""));
     assert.equal(capturedOptions?.taskStyleProfileId, "style-task-1");
+    assert.equal(capturedOptions?.targetWordCount, 4200);
+    assert.equal(capturedOptions?.enforceTargetWordCount, true);
   } finally {
     NovelService.prototype.createChapterRuntimeStream = originalMethod;
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));

@@ -227,7 +227,16 @@ export default function NovelEdit() {
   const [pipelineMessage, setPipelineMessage] = useState("");
   const [structuredMessage, setStructuredMessage] = useState("");
   const [chapterOperationMessage, setChapterOperationMessage] = useState("");
-  const [chapterStrategy, setChapterStrategy] = useState<ChapterExecutionStrategy>({ runMode: "fast", wordSize: "medium", conflictLevel: 60, pace: "balanced", aiFreedom: "medium" });
+  const [chapterStrategy, setChapterStrategy] = useState<ChapterExecutionStrategy>({
+    runMode: "fast",
+    wordSize: "medium",
+    conflictLevel: 60,
+    pace: "balanced",
+    aiFreedom: "medium",
+    forceTargetWordCount: false,
+    customTargetWordCount: 2500,
+    useCustomTargetWordCount: false,
+  });
   const [activeChapterStream, setActiveChapterStream] = useState<{ chapterId: string; chapterLabel: string } | null>(null);
   const [activeRepairStream, setActiveRepairStream] = useState<{ chapterId: string; chapterLabel: string } | null>(null);
   const [isDirectorExitActionExpanded, setIsDirectorExitActionExpanded] = useState(false);
@@ -1663,7 +1672,18 @@ export default function NovelEdit() {
     isCreatingChapter: createChapterMutation.isPending,
     chapterOperationMessage,
     strategy: chapterStrategy,
-    onStrategyChange: (field: "runMode" | "wordSize" | "conflictLevel" | "pace" | "aiFreedom", value: string | number) =>
+    onStrategyChange: (
+      field:
+        | "runMode"
+        | "wordSize"
+        | "conflictLevel"
+        | "pace"
+        | "aiFreedom"
+        | "forceTargetWordCount"
+        | "customTargetWordCount"
+        | "useCustomTargetWordCount",
+      value: string | number | boolean,
+    ) =>
       setChapterStrategy((prev) => ({ ...prev, [field]: value } as ChapterExecutionStrategy)),
     onApplyStrategy: chapterExecutionActions.applyStrategy,
     isApplyingStrategy: chapterExecutionActions.isPatchingChapter,

@@ -290,6 +290,91 @@ test("manual review and manual audit pass assembled chapter review context into 
   }
 });
 
+test("full manual audit syncs chapter status and quality report", async () => {
+  const originalChapterUpdate = prisma.chapter.update;
+  const originalQualityReportCreate = prisma.qualityReport.create;
+  const originalShouldTriggerReplanFromAudit = plannerService.shouldTriggerReplanFromAudit;
+  const originalAuditChapter = auditService.auditChapter;
+  const originalAssemble = GenerationContextAssembler.prototype.assemble;
+
+  const chapterUpdateCalls = [];
+  const qualityReportCreateCalls = [];
+  const auditCalls = [];
+  prisma.chapter.update = async (payload) => {
+    chapterUpdateCalls.push(payload);
+    return null;
+  };
+  prisma.qualityReport.create = async (payload) => {
+    qualityReportCreateCalls.push(payload);
+    return null;
+  };
+  plannerService.shouldTriggerReplanFromAudit = () => false;
+  GenerationContextAssembler.prototype.assemble = async () => ({
+    novel: { id: "novel-1", title: "测试小说" },
+    chapter: { id: "chapter-1", title: "第1章", order: 1, content: "章节正文", expectation: "推进冲突" },
+    contextPackage: createAssembledContextPackage(),
+  });
+  auditService.auditChapter = async (_novelId, _chapterId, scope, options = {}) => {
+    auditCalls.push([scope, options.contextPackage?.chapterReviewContext?.marker]);
+    return {
+      score: {
+        coherence: 82,
+        repetition: 11,
+        pacing: 78,
+        voice: 80,
+        engagement: 79,
+        overall: 80,
+      },
+      issues: [],
+      auditReports: [{
+        id: "report-1",
+        novelId: "novel-1",
+        chapterId: "chapter-1",
+        auditType: "continuity",
+        overallScore: 80,
+        summary: "结构化审计通过。",
+        legacyScoreJson: JSON.stringify({ overall: 80 }),
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        issues: [],
+      }],
+    };
+  };
+
+  try {
+    const service = new NovelCoreReviewService();
+    await service.auditChapter("novel-1", "chapter-1", "full", {});
+    assert.deepEqual(auditCalls, [["full", "shared-review-context"]]);
+    assert.deepEqual(chapterUpdateCalls, [{
+      where: { id: "chapter-1" },
+      data: {
+        generationState: "reviewed",
+        chapterStatus: "completed",
+      },
+    }]);
+    assert.equal(qualityReportCreateCalls.length, 1);
+    assert.deepEqual(qualityReportCreateCalls[0], {
+      data: {
+        novelId: "novel-1",
+        chapterId: "chapter-1",
+        coherence: 82,
+        repetition: 11,
+        pacing: 78,
+        voice: 80,
+        engagement: 79,
+        overall: 80,
+        issues: null,
+      },
+    });
+  } finally {
+    prisma.chapter.update = originalChapterUpdate;
+    prisma.qualityReport.create = originalQualityReportCreate;
+    plannerService.shouldTriggerReplanFromAudit = originalShouldTriggerReplanFromAudit;
+    auditService.auditChapter = originalAuditChapter;
+    GenerationContextAssembler.prototype.assemble = originalAssemble;
+  }
+});
+
 test("repair stream builds prompt blocks from the assembled repair context package", async () => {
   const originalNovelFindUnique = prisma.novel.findUnique;
   const originalChapterFindFirst = prisma.chapter.findFirst;

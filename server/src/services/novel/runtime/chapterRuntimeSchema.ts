@@ -7,6 +7,8 @@ export const chapterRuntimeRequestSchema = z.object({
   temperature: z.number().min(0).max(2).optional(),
   previousChaptersSummary: z.array(z.string()).optional(),
   taskStyleProfileId: z.string().trim().optional(),
+  targetWordCount: z.number().int().positive().optional(),
+  enforceTargetWordCount: z.boolean().optional(),
 });
 
 export type ChapterRuntimeRequestInput = z.infer<typeof chapterRuntimeRequestSchema>;

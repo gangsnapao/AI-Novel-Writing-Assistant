@@ -293,10 +293,33 @@ export class NovelCoreReviewService {
     options: ReviewOptions = {},
   ) {
     const contextPackage = await this.assembleAuditContextPackage(novelId, chapterId, options, "audit");
-    return auditService.auditChapter(novelId, chapterId, scope, {
+    const auditResult = await auditService.auditChapter(novelId, chapterId, scope, {
       ...options,
       contextPackage,
     });
+
+    if (scope === "full") {
+      await prisma.chapter.update({
+        where: { id: chapterId },
+        data: {
+          generationState: "reviewed",
+          chapterStatus: isPass(auditResult.score) ? "completed" : "needs_repair",
+        },
+      });
+      await createQualityReport(novelId, chapterId, auditResult.score, auditResult.issues);
+      if ((auditResult.auditReports?.length ?? 0) > 0 && plannerService.shouldTriggerReplanFromAudit(auditResult.auditReports ?? [])) {
+        await plannerService.replan(novelId, {
+          chapterId,
+          triggerType: "audit_failure",
+          reason: "High-severity audit issues require plan rebuild.",
+          provider: options.provider,
+          model: options.model,
+          temperature: options.temperature,
+        }).catch(() => null);
+      }
+    }
+
+    return auditResult;
   }
 
   async listChapterAuditReports(novelId: string, chapterId: string) {

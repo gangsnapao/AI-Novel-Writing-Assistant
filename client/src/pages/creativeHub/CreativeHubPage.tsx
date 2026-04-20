@@ -1,21 +1,33 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ApiResponse } from "@ai-novel/shared/types/api";
-import type { CreativeHubResourceBinding, CreativeHubThread } from "@ai-novel/shared/types/creativeHub";
+import type {
+  CreativeHubIncomingAssetSummary,
+  CreativeHubResourceBinding,
+  CreativeHubThread,
+} from "@ai-novel/shared/types/creativeHub";
+import type { CreativeHubApplyRecord } from "@ai-novel/shared/types/creativeHubAssets";
 import type { LangChainMessage } from "@assistant-ui/react-langgraph";
 import { useSearchParams } from "react-router-dom";
 import {
+  applyCreativeHubDraftAsset,
   createCreativeHubThread,
   deleteCreativeHubThread,
+  getCreativeHubApplyRecords,
+  getCreativeHubThreadAssets,
   getCreativeHubThreadHistory,
   getCreativeHubThreadState,
   listCreativeHubThreads,
+  refineCreativeHubDraftAsset,
   resolveCreativeHubInterrupt,
   updateCreativeHubThread,
 } from "@/api/creativeHub";
 import { getNovelList } from "@/api/novel";
 import { queryKeys } from "@/api/queryKeys";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { toast } from "@/components/ui/toast";
 import { useLLMStore } from "@/store/llmStore";
 import { hasCreativeHubBindings } from "@/lib/creativeHubLinks";
 import CreativeHubConversation from "./components/CreativeHubConversation";
@@ -26,6 +38,46 @@ import { useCreativeHubRuntime } from "./hooks/useCreativeHubRuntime";
 const RUNTIME_DETAILS_COLLAPSED_STORAGE_KEY = "creative-hub.runtime-details-collapsed";
 const DEFAULT_THREAD_TITLE = "\u65b0\u5bf9\u8bdd";
 const pendingAutoCreateThreadKeys = new Set<string>();
+
+const ASSET_TYPE_LABELS: Record<string, string> = {
+  world_package: "世界观包",
+  character_package: "角色包",
+  chapter_package: "章节包",
+};
+
+const ASSET_STATUS_LABELS: Record<string, string> = {
+  incoming: "待整理",
+  ready_for_refinement: "待规范化",
+  refining: "整理中",
+  refined: "已整理",
+  approved_for_apply: "待应用",
+  applied: "已应用",
+  rejected: "已拒绝",
+};
+
+const APPLY_TARGET_LABELS: Record<string, string> = {
+  world: "世界观",
+  character: "角色",
+  chapter: "章节",
+  novel: "小说",
+};
+
+function summarizeAssetPreview(normalizedPayload: Record<string, unknown> | null | undefined): string | null {
+  if (!normalizedPayload) {
+    return null;
+  }
+
+  const refinedText = normalizedPayload.refinedText;
+  if (typeof refinedText === "string" && refinedText.trim()) {
+    return refinedText.trim();
+  }
+
+  try {
+    return JSON.stringify(normalizedPayload, null, 2);
+  } catch {
+    return String(normalizedPayload);
+  }
+}
 
 function buildBindingsFromSearch(searchParams: URLSearchParams): CreativeHubResourceBinding {
   const knowledgeIds = searchParams.getAll("knowledgeDocumentId").map((item) => item.trim()).filter(Boolean);
@@ -239,6 +291,66 @@ export default function CreativeHubPage() {
     enabled: Boolean(activeThreadId),
   });
 
+  const assetsQuery = useQuery({
+    queryKey: queryKeys.creativeHub.assets(activeThreadId || "none"),
+    queryFn: () => getCreativeHubThreadAssets(activeThreadId),
+    enabled: Boolean(activeThreadId),
+  });
+
+  const applyRecordsQuery = useQuery({
+    queryKey: queryKeys.creativeHub.applyRecords(activeThreadId || "none"),
+    queryFn: () => getCreativeHubApplyRecords(activeThreadId),
+    enabled: Boolean(activeThreadId),
+  });
+
+  const refineAssetMutation = useMutation({
+    mutationFn: async (assetId: string) => {
+      if (!activeThreadId) {
+        throw new Error("当前没有可用的 Creative Hub 线程。");
+      }
+      return refineCreativeHubDraftAsset(activeThreadId, assetId, {
+        provider: llm.provider,
+        model: llm.model,
+        temperature: llm.temperature,
+        maxTokens: llm.maxTokens,
+      });
+    },
+    onSuccess: async () => {
+      toast.success("资产已完成 AI 整理。");
+      if (activeThreadId) {
+        await queryClient.invalidateQueries({ queryKey: queryKeys.creativeHub.assets(activeThreadId) });
+        await queryClient.invalidateQueries({ queryKey: queryKeys.creativeHub.state(activeThreadId) });
+        await queryClient.invalidateQueries({ queryKey: queryKeys.creativeHub.history(activeThreadId) });
+      }
+      await queryClient.invalidateQueries({ queryKey: queryKeys.creativeHub.threads });
+    },
+  });
+
+  const applyAssetMutation = useMutation({
+    mutationFn: async (assetId: string) => {
+      if (!activeThreadId) {
+        throw new Error("当前没有可用的 Creative Hub 线程。");
+      }
+      const asset = (assetsQuery.data?.data ?? []).find((item) => item.id === assetId);
+      return applyCreativeHubDraftAsset(activeThreadId, assetId, {
+        targetNovelId: asset?.targetNovelId ?? currentBindings.novelId ?? null,
+        targetWorldId: asset?.targetWorldId ?? currentBindings.worldId ?? null,
+        targetChapterId: asset?.targetChapterId ?? currentBindings.chapterId ?? null,
+      });
+    },
+    onSuccess: async () => {
+      toast.success("资产已正式写入小说资产。");
+      if (activeThreadId) {
+        await queryClient.invalidateQueries({ queryKey: queryKeys.creativeHub.assets(activeThreadId) });
+        await queryClient.invalidateQueries({ queryKey: queryKeys.creativeHub.applyRecords(activeThreadId) });
+        await queryClient.invalidateQueries({ queryKey: queryKeys.creativeHub.state(activeThreadId) });
+        await queryClient.invalidateQueries({ queryKey: queryKeys.creativeHub.history(activeThreadId) });
+      }
+      await queryClient.invalidateQueries({ queryKey: queryKeys.creativeHub.threads });
+      await queryClient.invalidateQueries({ queryKey: queryKeys.novels.all });
+    },
+  });
+
   const rawThreadBindings = stateQuery.data?.data?.thread.resourceBindings ?? initialBindings;
   const currentThread = stateQuery.data?.data?.thread ?? threads.find((item) => item.id === activeThreadId);
   const productionStatus = stateQuery.data?.data?.metadata?.productionStatus ?? null;
@@ -293,6 +405,8 @@ export default function CreativeHubPage() {
       void queryClient.invalidateQueries({ queryKey: queryKeys.creativeHub.threads });
       void queryClient.invalidateQueries({ queryKey: queryKeys.creativeHub.state(activeThreadId || "none") });
       void queryClient.invalidateQueries({ queryKey: queryKeys.creativeHub.history(activeThreadId || "none") });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.creativeHub.assets(activeThreadId || "none") });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.creativeHub.applyRecords(activeThreadId || "none") });
     },
     diagnostics: stateQuery.data?.data?.diagnostics,
     defaultRuntimeDetailsCollapsed,
@@ -444,31 +558,132 @@ export default function CreativeHubPage() {
         </div>
 
         <div className="min-h-0">
-          <CreativeHubSidebar
-            thread={currentThread}
-            bindings={currentBindings}
-            novels={novels}
-            interrupt={runtimeState.interrupt}
-            diagnostics={stateQuery.data?.data?.diagnostics}
-            productionStatus={productionStatus}
-            novelSetup={novelSetup}
-            latestTurnSummary={latestTurnSummary}
-            currentCheckpointId={currentCheckpointId}
-            modelSummary={{
-              provider: llm.provider,
-              model: llm.model,
-              temperature: llm.temperature,
-              maxTokens: llm.maxTokens,
-            }}
-            defaultRuntimeDetailsCollapsed={defaultRuntimeDetailsCollapsed}
-            onToggleRuntimeDetailsDefault={() => {
-              setDefaultRuntimeDetailsCollapsed((value) => !value);
-            }}
-            onNovelChange={(novelId) => void handleBindingsChange({ novelId: novelId || null })}
-            onQuickAction={(prompt) => void handleQuickAction(prompt)}
-            onCreateNovel={(title) => void handleCreateNovelQuickAction(title)}
-            onStartProduction={(prompt) => void handleQuickAction(prompt)}
-          />
+          <div className="flex h-full min-h-0 flex-col gap-4">
+            <Card>
+              <CardHeader className="pb-3">
+                <CardTitle className="text-base">Incoming Assets</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                {(assetsQuery.data?.data ?? []).length > 0 ? (
+                  (assetsQuery.data?.data ?? []).map((asset) => (
+                    <div key={asset.id} className="rounded-lg border bg-muted/20 p-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="text-sm font-medium">{asset.title}</div>
+                        <Badge variant="outline">{ASSET_TYPE_LABELS[asset.assetType] ?? asset.assetType}</Badge>
+                        <Badge variant="secondary">{ASSET_STATUS_LABELS[asset.status] ?? asset.status}</Badge>
+                      </div>
+                      {asset.summary ? (
+                        <div className="mt-2 text-xs text-muted-foreground">{asset.summary}</div>
+                      ) : null}
+                      <div className="mt-2 text-xs text-muted-foreground">
+                        来源：Run {asset.sourceWorkflowRunId.slice(0, 8)} / Step {asset.sourceStepId.slice(0, 8)}
+                      </div>
+                      <div className="mt-1 text-xs text-muted-foreground">
+                        目标：小说 {(asset.targetNovelId ?? currentBindings.novelId)?.slice(0, 8) ?? "未绑定"}
+                        {(asset.targetWorldId ?? currentBindings.worldId) ? ` / 世界 ${(asset.targetWorldId ?? currentBindings.worldId)?.slice(0, 8)}` : ""}
+                        {(asset.targetChapterId ?? currentBindings.chapterId) ? ` / 章节 ${(asset.targetChapterId ?? currentBindings.chapterId)?.slice(0, 8)}` : ""}
+                      </div>
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={refineAssetMutation.isPending}
+                          onClick={() => refineAssetMutation.mutate(asset.id)}
+                        >
+                          {refineAssetMutation.isPending ? "整理中..." : "AI 整理"}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={
+                            applyAssetMutation.isPending
+                            || !(asset.targetNovelId ?? currentBindings.novelId)
+                            || !["refined", "approved_for_apply"].includes(asset.status)
+                          }
+                          onClick={() => applyAssetMutation.mutate(asset.id)}
+                        >
+                          {applyAssetMutation.isPending ? "写入中..." : "应用到小说"}
+                        </Button>
+                      </div>
+                      {summarizeAssetPreview(asset.normalizedPayload) ? (
+                        <pre className="mt-3 max-h-56 overflow-auto rounded-md bg-slate-950 p-3 text-[11px] text-slate-100">
+                          {summarizeAssetPreview(asset.normalizedPayload)}
+                        </pre>
+                      ) : null}
+                    </div>
+                  ))
+                ) : (
+                  <div className="text-sm text-muted-foreground">
+                    当前线程还没有收到来自 Writing-Assistant 的资产包。
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader className="pb-3">
+                <CardTitle className="text-base">Apply History</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                {(applyRecordsQuery.data?.data ?? []).length > 0 ? (
+                  (applyRecordsQuery.data?.data ?? []).map((record: CreativeHubApplyRecord) => (
+                    <div key={record.id} className="rounded-lg border bg-muted/20 p-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge variant="outline">{ASSET_TYPE_LABELS[record.assetType] ?? record.assetType}</Badge>
+                        <Badge variant="secondary">
+                          {APPLY_TARGET_LABELS[record.targetType] ?? record.targetType}
+                        </Badge>
+                        <Badge variant="outline">{record.action === "create" ? "创建" : "更新"}</Badge>
+                      </div>
+                      <div className="mt-2 text-sm">{record.diffSummary}</div>
+                      <div className="mt-2 text-xs text-muted-foreground">
+                        目标 ID：{record.targetId.slice(0, 8)} · {new Date(record.createdAt).toLocaleString()}
+                      </div>
+                    </div>
+                  ))
+                ) : (
+                  <div className="text-sm text-muted-foreground">
+                    当前线程还没有正式写库记录。
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+
+            <div className="min-h-0 flex-1">
+              <CreativeHubSidebar
+                thread={currentThread}
+                bindings={currentBindings}
+                novels={novels}
+                interrupt={runtimeState.interrupt}
+                diagnostics={stateQuery.data?.data?.diagnostics}
+                productionStatus={productionStatus}
+                novelSetup={novelSetup}
+                latestTurnSummary={latestTurnSummary}
+                currentCheckpointId={currentCheckpointId}
+                incomingAssetSummary={
+                  (stateQuery.data?.data?.metadata?.latestIncomingAsset as CreativeHubIncomingAssetSummary | null | undefined)
+                  ?? null
+                }
+                incomingAssetCount={(stateQuery.data?.data?.metadata?.incomingAssetCount as number | null | undefined) ?? null}
+                assetCountsByType={(stateQuery.data?.data?.metadata?.assetCountsByType as Record<string, number> | null | undefined) ?? null}
+                modelSummary={{
+                  provider: llm.provider,
+                  model: llm.model,
+                  temperature: llm.temperature,
+                  maxTokens: llm.maxTokens,
+                }}
+                defaultRuntimeDetailsCollapsed={defaultRuntimeDetailsCollapsed}
+                onToggleRuntimeDetailsDefault={() => {
+                  setDefaultRuntimeDetailsCollapsed((value) => !value);
+                }}
+                onNovelChange={(novelId) => void handleBindingsChange({ novelId: novelId || null })}
+                onQuickAction={(prompt) => void handleQuickAction(prompt)}
+                onCreateNovel={(title) => void handleCreateNovelQuickAction(title)}
+                onStartProduction={(prompt) => void handleQuickAction(prompt)}
+              />
+            </div>
+          </div>
         </div>
       </div>
     </div>

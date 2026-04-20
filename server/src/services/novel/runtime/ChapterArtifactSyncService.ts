@@ -3,6 +3,7 @@ import { prisma } from "../../../db/prisma";
 import { ragServices } from "../../rag";
 import { briefSummary, extractFacts } from "../novelP0Utils";
 import { chapterArtifactBackgroundSyncService } from "./ChapterArtifactBackgroundSyncService";
+import { normalizeToSimplifiedChinese } from "./chineseScriptNormalization";
 
 export class ChapterArtifactSyncService {
   async saveDraftAndArtifacts(
@@ -11,15 +12,16 @@ export class ChapterArtifactSyncService {
     content: string,
     generationState: "drafted" | "repaired",
   ): Promise<void> {
+    const normalizedContent = normalizeToSimplifiedChinese(content).content;
     await prisma.chapter.update({
       where: { id: chapterId },
       data: {
-        content,
+        content: normalizedContent,
         generationState,
         chapterStatus: "generating",
       },
     });
-    await this.syncChapterArtifacts(novelId, chapterId, content);
+    await this.syncChapterArtifacts(novelId, chapterId, normalizedContent);
   }
 
   private async syncChapterArtifacts(novelId: string, chapterId: string, content: string): Promise<void> {

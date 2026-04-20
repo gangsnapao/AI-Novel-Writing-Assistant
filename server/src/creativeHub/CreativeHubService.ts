@@ -149,6 +149,29 @@ async function loadFailureDiagnostic(runId: string | null | undefined): Promise<
 }
 
 export class CreativeHubService {
+  async recoverBindings(threadId: string, bindings: CreativeHubResourceBinding): Promise<CreativeHubResourceBinding> {
+    if (bindings.novelId) {
+      return bindings;
+    }
+    const recentRun = await prisma.agentRun.findFirst({
+      where: {
+        sessionId: `creative_hub_${threadId}`,
+        novelId: { not: null },
+      },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      select: {
+        novelId: true,
+      },
+    });
+    if (!recentRun?.novelId) {
+      return bindings;
+    }
+    return normalizeBindings({
+      ...bindings,
+      novelId: recentRun.novelId,
+    });
+  }
+
   async listThreads(options?: { includeArchived?: boolean }): Promise<CreativeHubThread[]> {
     const records = await prisma.creativeHubThread.findMany({
       where: options?.includeArchived ? undefined : { archived: false },

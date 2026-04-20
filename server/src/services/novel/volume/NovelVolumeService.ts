@@ -60,6 +60,8 @@ import {
 
 export class NovelVolumeService {
   private readonly storyMacroPlanService = new StoryMacroPlanService();
+  private readonly payoffLedgerSyncJobs = new Map<string, Promise<void>>();
+  private readonly pendingPayoffLedgerSyncs = new Set<string>();
 
   private emitVolumeUpdated(novelId: string, reason: VolumeUpdateReason): void {
     void novelEventBus.emit({
@@ -69,7 +71,20 @@ export class NovelVolumeService {
   }
 
   private syncPayoffLedger(novelId: string): void {
-    void payoffLedgerSyncService.syncLedger(novelId).catch(() => null);
+    if (this.payoffLedgerSyncJobs.has(novelId)) {
+      this.pendingPayoffLedgerSyncs.add(novelId);
+      return;
+    }
+    const job: Promise<void> = payoffLedgerSyncService.syncLedger(novelId)
+      .then(() => undefined)
+      .catch(() => undefined)
+      .finally(() => {
+        this.payoffLedgerSyncJobs.delete(novelId);
+        if (this.pendingPayoffLedgerSyncs.delete(novelId)) {
+          this.syncPayoffLedger(novelId);
+        }
+      });
+    this.payoffLedgerSyncJobs.set(novelId, job);
   }
 
   private async persistWorkspaceDocument(
@@ -203,21 +218,9 @@ export class NovelVolumeService {
   ): Promise<{ versionId: string; version: number }> {
     const activeVersion = await getActiveVersionRow(novelId, tx);
     if (activeVersion) {
-      const persistedDocument = {
-        ...document,
-        activeVersionId: activeVersion.id,
-        source: "volume" as const,
-      };
-      const updated = await tx.volumePlanVersion.update({
-        where: { id: activeVersion.id },
-        data: {
-          contentJson: serializeVolumeWorkspaceDocument(persistedDocument),
-          diffSummary: diffSummary ?? activeVersion.diffSummary,
-        },
-      });
       return {
-        versionId: updated.id,
-        version: updated.version,
+        versionId: activeVersion.id,
+        version: activeVersion.version,
       };
     }
 

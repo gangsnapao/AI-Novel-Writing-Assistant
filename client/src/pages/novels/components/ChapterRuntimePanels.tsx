@@ -157,7 +157,11 @@ export function ChapterRuntimeLengthCard(props: {
                 <div className="text-xs text-muted-foreground">控制模式</div>
                 <div className="mt-1 font-medium">{buildWordControlModeLabel(lengthControl.wordControlMode)}</div>
                 <div className="mt-1 text-xs text-muted-foreground">
-                  {lengthControl.closingPhaseTriggered ? "已进入收尾区" : "仍按常规推进"}
+                  {lengthControl.enforceTargetWordCount
+                    ? "本次开启了强制控字数"
+                    : lengthControl.closingPhaseTriggered
+                      ? "已进入收尾区"
+                      : "仍按常规推进"}
                 </div>
               </div>
               <div className="rounded-md border p-3">

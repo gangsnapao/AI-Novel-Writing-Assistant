@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { useMutation } from "@tanstack/react-query";
+import { BOOK_FRAMING_MAX_DESCRIPTION_LENGTH } from "@ai-novel/shared/types/novelFraming";
 import { formatCommercialTagsInput, type NovelBasicFormState } from "../../novelBasicInfo.shared";
 import { suggestBookFraming } from "@/api/novelFraming";
 import AiButton from "@/components/common/AiButton";
@@ -32,7 +33,9 @@ function hasExistingFramingContent(basicForm: NovelBasicFormState): boolean {
 export function BookFramingQuickFillButton(props: BookFramingQuickFillButtonProps) {
   const { basicForm, genreOptions, onApplySuggestion, descriptionOverride } = props;
   const llm = useLLMStore();
-  const effectiveDescription = basicForm.description.trim() || descriptionOverride?.trim() || "";
+  const rawDescription = basicForm.description.trim() || descriptionOverride?.trim() || "";
+  const effectiveDescription = rawDescription.slice(0, BOOK_FRAMING_MAX_DESCRIPTION_LENGTH);
+  const isDescriptionTrimmed = rawDescription.length > BOOK_FRAMING_MAX_DESCRIPTION_LENGTH;
   const selectedGenreLabel = useMemo(
     () => genreOptions.find((item) => item.id === basicForm.genreId)?.path
       ?? genreOptions.find((item) => item.id === basicForm.genreId)?.label
@@ -74,6 +77,9 @@ export function BookFramingQuickFillButton(props: BookFramingQuickFillButtonProp
     if (!basicForm.title.trim() && !effectiveDescription) {
       toast.error("请先填写书名或一句话概述，再让 AI 帮你填写。");
       return;
+    }
+    if (isDescriptionTrimmed) {
+      toast(`概述过长，已自动截取前 ${BOOK_FRAMING_MAX_DESCRIPTION_LENGTH} 个字符用于生成书级 framing。`);
     }
     if (hasExistingFramingContent(basicForm)) {
       const confirmed = window.confirm("将用 AI 建议覆盖当前书级 framing 填写，是否继续？");

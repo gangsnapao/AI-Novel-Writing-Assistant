@@ -5,6 +5,7 @@ import type { LLMProvider } from "@ai-novel/shared/types/llm";
 import { auditNovelChapter, generateChapterPlan, replanNovel } from "@/api/novel";
 import { queryKeys } from "@/api/queryKeys";
 import type { ChapterExecutionStrategy } from "../chapterExecution.utils";
+import { resolveForcedTargetWordCount } from "../chapterExecution.utils";
 import type { ChapterReviewResult } from "../chapterPlanning.shared";
 import { useChapterExecutionActions } from "./useChapterExecutionActions";
 
@@ -45,6 +46,20 @@ export type ChapterReviewActionKind =
   | "character_consistency"
   | "pacing"
   | null;
+
+const AUDIT_SCOPE_BY_ACTION_KIND = {
+  full_audit: "full",
+  continuity: "continuity",
+  character_consistency: "character",
+  pacing: "plot",
+} as const;
+
+const AUDIT_SUCCESS_MESSAGE_BY_ACTION_KIND = {
+  full_audit: "完整审校已完成。",
+  continuity: "连续性检查已完成。",
+  character_consistency: "人设一致性检查已完成。",
+  pacing: "节奏检查已完成。",
+} as const;
 
 export function useNovelEditChapterRuntime({
   novelId,
@@ -114,16 +129,24 @@ export function useNovelEditChapterRuntime({
   });
 
   const fullAuditMutation = useMutation({
-    mutationFn: () => auditNovelChapter(novelId, selectedChapterId, "full", {
+    mutationFn: (kind: Exclude<ChapterReviewActionKind, null>) => auditNovelChapter(
+      novelId,
+      selectedChapterId,
+      AUDIT_SCOPE_BY_ACTION_KIND[kind],
+      {
       provider: llm.provider,
       model: llm.model,
       temperature: 0.1,
-    }),
-    onSuccess: async (response) => {
+      },
+    ),
+    onSuccess: async (response, kind) => {
       setReviewResult(response.data ?? null);
-      setChapterOperationMessage("完整审校已完成。");
-      await queryClient.invalidateQueries({ queryKey: queryKeys.novels.chapterAuditReports(novelId, selectedChapterId) });
-      await queryClient.invalidateQueries({ queryKey: queryKeys.novels.qualityReport(novelId) });
+      setChapterOperationMessage(AUDIT_SUCCESS_MESSAGE_BY_ACTION_KIND[kind]);
+      await Promise.all([
+        invalidateNovelDetail(),
+        queryClient.invalidateQueries({ queryKey: queryKeys.novels.chapterAuditReports(novelId, selectedChapterId) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.novels.qualityReport(novelId) }),
+      ]);
     },
     onSettled: () => {
       setReviewActionKind(null);
@@ -132,13 +155,14 @@ export function useNovelEditChapterRuntime({
 
   const runChapterReview = (kind: Exclude<ChapterReviewActionKind, null>) => {
     setReviewActionKind(kind);
-    fullAuditMutation.mutate();
+    fullAuditMutation.mutate(kind);
   };
 
   const handleGenerateSelectedChapter = () => {
     if (!selectedChapter) {
       return;
     }
+    const forcedTargetWordCount = resolveForcedTargetWordCount(chapterStrategy);
     setChapterOperationMessage("正在生成本章正文...");
     setActiveChapterStream({
       chapterId: selectedChapter.id,
@@ -148,6 +172,8 @@ export function useNovelEditChapterRuntime({
       provider: llm.provider,
       model: llm.model,
       previousChaptersSummary: [],
+      targetWordCount: forcedTargetWordCount ?? undefined,
+      enforceTargetWordCount: forcedTargetWordCount != null,
     });
   };
 

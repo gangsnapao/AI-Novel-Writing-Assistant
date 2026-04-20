@@ -33,6 +33,8 @@ export const chapterRuntimeRequestSchema = z.object({
   temperature: z.number().min(0).max(2).optional(),
   previousChaptersSummary: z.array(z.string()).optional(),
   taskStyleProfileId: z.string().trim().optional(),
+  targetWordCount: z.number().int().positive().optional(),
+  enforceTargetWordCount: z.boolean().optional(),
 });
 
 export const runtimeChapterSchema = z.object({
@@ -685,6 +687,7 @@ export const runtimeLengthControlSchema = z.object({
   finalWordCount: z.number().int().nonnegative(),
   variance: z.number(),
   wordControlMode: z.enum(["prompt_only", "balanced", "hybrid"]).default("hybrid"),
+  enforceTargetWordCount: z.boolean().default(false),
   plannedSceneCount: z.number().int().nonnegative(),
   generatedSceneCount: z.number().int().nonnegative(),
   sceneResults: z.array(runtimeSceneGenerationWithRoundsSchema).default([]),

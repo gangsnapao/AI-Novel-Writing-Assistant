@@ -2,6 +2,7 @@ import { Router } from "express";
 import type { Response } from "express";
 import { z } from "zod";
 import type { ApiResponse, CreativeHubStreamFrame } from "@ai-novel/shared/types/api";
+import type { ApplyDraftAssetRequest, RefineDraftAssetRequest } from "@ai-novel/shared/types/creativeHubAssets";
 import type {
   CreativeHubMessage,
   CreativeHubThreadState,
@@ -15,8 +16,12 @@ import {
 import { authMiddleware } from "../middleware/auth";
 import { validate } from "../middleware/validate";
 import { creativeHubService } from "../creativeHub/CreativeHubService";
+import { creativeHubAssetApplyService } from "../creativeHub/assets/CreativeHubAssetApplyService";
+import { creativeHubAssetRefineService } from "../creativeHub/assets/CreativeHubAssetRefineService";
+import { CreativeHubDraftAssetService } from "../creativeHub/assets/CreativeHubDraftAssetService";
 
 const router = Router();
+const creativeHubDraftAssetService = new CreativeHubDraftAssetService();
 
 const resourceBindingsSchema = z.object({
   novelId: z.string().trim().optional().nullable(),
@@ -70,6 +75,23 @@ const streamRunSchema = z.object({
 const resolveInterruptSchema = z.object({
   action: z.enum(["approve", "reject"]),
   note: z.string().trim().max(2000).optional(),
+});
+
+const createDraftAssetSchema = z.object({
+  sourcePackageId: z.string().trim().min(1),
+});
+
+const refineDraftAssetSchema: z.ZodType<RefineDraftAssetRequest> = z.object({
+  provider: llmProviderSchema.optional(),
+  model: z.string().trim().optional(),
+  temperature: z.number().min(0).max(2).optional(),
+  maxTokens: z.number().int().min(64).max(16384).optional(),
+});
+
+const applyDraftAssetSchema: z.ZodType<ApplyDraftAssetRequest> = z.object({
+  targetNovelId: z.string().trim().optional().nullable(),
+  targetWorldId: z.string().trim().optional().nullable(),
+  targetChapterId: z.string().trim().optional().nullable(),
 });
 
 router.use(authMiddleware);
@@ -236,6 +258,98 @@ router.get("/threads/:threadId/history", validate({
   }
 });
 
+router.get("/threads/:threadId/assets", validate({
+  params: z.object({ threadId: z.string().trim().min(1) }),
+}), async (req, res, next) => {
+  try {
+    const { threadId } = req.params as { threadId: string };
+    const data = await creativeHubDraftAssetService.listThreadAssets(threadId);
+    res.status(200).json({
+      success: true,
+      data,
+      message: "Creative Hub 资产列表加载成功。",
+    } satisfies ApiResponse<typeof data>);
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post("/threads/:threadId/assets", validate({
+  params: z.object({ threadId: z.string().trim().min(1) }),
+  body: createDraftAssetSchema,
+}), async (req, res, next) => {
+  try {
+    const { threadId } = req.params as { threadId: string };
+    const body = req.body as z.infer<typeof createDraftAssetSchema>;
+    const data = await creativeHubDraftAssetService.createFromPackage(threadId, body.sourcePackageId);
+    res.status(201).json({
+      success: true,
+      data,
+      message: "Creative Hub Draft Asset 已创建。",
+    } satisfies ApiResponse<typeof data>);
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post("/threads/:threadId/assets/:assetId/refine", validate({
+  params: z.object({
+    threadId: z.string().trim().min(1),
+    assetId: z.string().trim().min(1),
+  }),
+  body: refineDraftAssetSchema,
+}), async (req, res, next) => {
+  try {
+    const { threadId, assetId } = req.params as { threadId: string; assetId: string };
+    const body = req.body as RefineDraftAssetRequest;
+    const data = await creativeHubAssetRefineService.refineDraftAsset(threadId, assetId, body);
+    res.status(200).json({
+      success: true,
+      data,
+      message: "Creative Hub Draft Asset 已完成 AI 整理。",
+    } satisfies ApiResponse<typeof data>);
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post("/threads/:threadId/assets/:assetId/apply", validate({
+  params: z.object({
+    threadId: z.string().trim().min(1),
+    assetId: z.string().trim().min(1),
+  }),
+  body: applyDraftAssetSchema.optional(),
+}), async (req, res, next) => {
+  try {
+    const { threadId, assetId } = req.params as { threadId: string; assetId: string };
+    const body = (req.body ?? {}) as ApplyDraftAssetRequest;
+    const data = await creativeHubAssetApplyService.applyDraftAsset(threadId, assetId, body);
+    res.status(200).json({
+      success: true,
+      data,
+      message: "Creative Hub Draft Asset 已正式写入小说资产。",
+    } satisfies ApiResponse<typeof data>);
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.get("/threads/:threadId/apply-records", validate({
+  params: z.object({ threadId: z.string().trim().min(1) }),
+}), async (req, res, next) => {
+  try {
+    const { threadId } = req.params as { threadId: string };
+    const data = await creativeHubAssetApplyService.listApplyRecords(threadId);
+    res.status(200).json({
+      success: true,
+      data,
+      message: "Creative Hub 资产应用记录加载成功。",
+    } satisfies ApiResponse<typeof data>);
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.post("/threads/:threadId/generate-title", validate({
   params: z.object({ threadId: z.string().trim().min(1) }),
 }), async (req, res, next) => {
@@ -262,7 +376,10 @@ router.post("/threads/:threadId/runs/stream", validate({
     const disposeHeartbeat = initCreativeHubSSE(res);
     const threadState = await creativeHubService.getThreadState(threadId);
     const parentCheckpointId = body.checkpointId ?? threadState.currentCheckpointId ?? null;
-    const resourceBindings = toBindings(body.resourceBindings);
+    const resourceBindings = await creativeHubService.recoverBindings(threadId, toBindings({
+      ...threadState.thread.resourceBindings,
+      ...(body.resourceBindings ?? {}),
+    }));
     const seedMessages = await buildSeedMessages(threadId, parentCheckpointId, body.messages);
 
     try {

@@ -162,26 +162,29 @@ export class CharacterDynamicsMutationService {
         || typeof input.appearanceExpectation === "string"
         || Array.isArray(input.plannedChapterOrders)
         || typeof input.isCore === "boolean"
+        || typeof input.absenceWarningThreshold === "number"
+        || typeof input.absenceHighRiskThreshold === "number"
       )) {
-        const existingAssignment = await tx.characterVolumeAssignment.findFirst({
-          where: { novelId, characterId, volumeId },
-        });
-        if (existingAssignment) {
-          await tx.characterVolumeAssignment.update({
-            where: { id: existingAssignment.id },
-            data: {
-              ...(typeof input.roleLabel === "string" ? { roleLabel: input.roleLabel || null } : {}),
-              ...(typeof input.responsibility === "string" ? { responsibility: input.responsibility } : {}),
-              ...(typeof input.appearanceExpectation === "string" ? { appearanceExpectation: input.appearanceExpectation || null } : {}),
-              ...(Array.isArray(input.plannedChapterOrders) ? { plannedChapterOrdersJson: JSON.stringify(input.plannedChapterOrders) } : {}),
-              ...(typeof input.isCore === "boolean" ? { isCore: input.isCore } : {}),
-              ...(typeof input.absenceWarningThreshold === "number" ? { absenceWarningThreshold: input.absenceWarningThreshold } : {}),
-              ...(typeof input.absenceHighRiskThreshold === "number" ? { absenceHighRiskThreshold: input.absenceHighRiskThreshold } : {}),
+        const assignmentUpdateData = {
+          ...(typeof input.roleLabel === "string" ? { roleLabel: input.roleLabel || null } : {}),
+          ...(typeof input.responsibility === "string" ? { responsibility: input.responsibility } : {}),
+          ...(typeof input.appearanceExpectation === "string" ? { appearanceExpectation: input.appearanceExpectation || null } : {}),
+          ...(Array.isArray(input.plannedChapterOrders) ? { plannedChapterOrdersJson: JSON.stringify(input.plannedChapterOrders) } : {}),
+          ...(typeof input.isCore === "boolean" ? { isCore: input.isCore } : {}),
+          ...(typeof input.absenceWarningThreshold === "number" ? { absenceWarningThreshold: input.absenceWarningThreshold } : {}),
+          ...(typeof input.absenceHighRiskThreshold === "number" ? { absenceHighRiskThreshold: input.absenceHighRiskThreshold } : {}),
+        };
+
+        if (typeof input.responsibility === "string") {
+          await tx.characterVolumeAssignment.upsert({
+            where: {
+              characterId_volumeId: {
+                characterId,
+                volumeId,
+              },
             },
-          });
-        } else if (typeof input.responsibility === "string") {
-          await tx.characterVolumeAssignment.create({
-            data: {
+            update: assignmentUpdateData,
+            create: {
               novelId,
               characterId,
               volumeId,
@@ -193,6 +196,11 @@ export class CharacterDynamicsMutationService {
               absenceWarningThreshold: input.absenceWarningThreshold ?? 3,
               absenceHighRiskThreshold: input.absenceHighRiskThreshold ?? 5,
             },
+          });
+        } else {
+          await tx.characterVolumeAssignment.updateMany({
+            where: { novelId, characterId, volumeId },
+            data: assignmentUpdateData,
           });
         }
       }
@@ -398,6 +406,43 @@ export class CharacterDynamicsMutationService {
         },
       })).map((item) => `${item.sourceCharacterId}:${item.targetCharacterId}`),
     );
+    const projectedAssignments = new Map<string, {
+      novelId: string;
+      characterId: string;
+      volumeId: string;
+      roleLabel: string | null;
+      responsibility: string;
+      appearanceExpectation: string | null;
+      plannedChapterOrdersJson: string;
+      isCore: boolean;
+      absenceWarningThreshold: number;
+      absenceHighRiskThreshold: number;
+    }>();
+
+    for (const assignment of mergedAssignments) {
+      const characterId = characterIdByName.get(normalizeName(assignment.characterName));
+      const volume = volumeBySortOrder.get(assignment.volumeSortOrder);
+      if (!characterId || !volume) {
+        continue;
+      }
+
+      projectedAssignments.set(`${characterId}:${volume.id}`, {
+        novelId,
+        characterId,
+        volumeId: volume.id,
+        roleLabel: assignment.roleLabel || null,
+        responsibility: assignment.responsibility,
+        appearanceExpectation: assignment.appearanceExpectation || null,
+        plannedChapterOrdersJson: JSON.stringify(
+          assignment.plannedChapterOrders.length > 0
+            ? assignment.plannedChapterOrders
+            : volume.chapters.map((chapter) => chapter.chapterOrder),
+        ),
+        isCore: assignment.isCore,
+        absenceWarningThreshold: assignment.absenceWarningThreshold ?? 3,
+        absenceHighRiskThreshold: assignment.absenceHighRiskThreshold ?? 5,
+      });
+    }
 
     await prisma.$transaction(async (tx) => {
       await tx.characterVolumeAssignment.deleteMany({ where: { novelId } });
@@ -414,48 +459,10 @@ export class CharacterDynamicsMutationService {
         },
       });
 
-      for (const assignment of mergedAssignments) {
-        const characterId = characterIdByName.get(normalizeName(assignment.characterName));
-        const volume = volumeBySortOrder.get(assignment.volumeSortOrder);
-        if (!characterId || !volume) {
-          continue;
-        }
-        const plannedChapterOrders = assignment.plannedChapterOrders.length > 0
-          ? assignment.plannedChapterOrders
-          : volume.chapters.map((chapter) => chapter.chapterOrder);
-        const existingAssignment = await tx.characterVolumeAssignment.findFirst({
-          where: { novelId, characterId, volumeId: volume.id },
-          select: { id: true },
+      for (const assignment of projectedAssignments.values()) {
+        await tx.characterVolumeAssignment.create({
+          data: assignment,
         });
-        if (existingAssignment) {
-          await tx.characterVolumeAssignment.update({
-            where: { id: existingAssignment.id },
-            data: {
-              roleLabel: assignment.roleLabel || null,
-              responsibility: assignment.responsibility,
-              appearanceExpectation: assignment.appearanceExpectation || null,
-              plannedChapterOrdersJson: JSON.stringify(plannedChapterOrders),
-              isCore: assignment.isCore,
-              absenceWarningThreshold: assignment.absenceWarningThreshold ?? 3,
-              absenceHighRiskThreshold: assignment.absenceHighRiskThreshold ?? 5,
-            },
-          });
-        } else {
-          await tx.characterVolumeAssignment.create({
-            data: {
-              novelId,
-              characterId,
-              volumeId: volume.id,
-              roleLabel: assignment.roleLabel || null,
-              responsibility: assignment.responsibility,
-              appearanceExpectation: assignment.appearanceExpectation || null,
-              plannedChapterOrdersJson: JSON.stringify(plannedChapterOrders),
-              isCore: assignment.isCore,
-              absenceWarningThreshold: assignment.absenceWarningThreshold ?? 3,
-              absenceHighRiskThreshold: assignment.absenceHighRiskThreshold ?? 5,
-            },
-          });
-        }
       }
 
       for (const track of projection.factionTracks) {

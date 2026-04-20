@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import type { FailureDiagnostic } from "@ai-novel/shared/types/agent";
 import type {
+  CreativeHubIncomingAssetSummary,
   CreativeHubInterrupt,
   CreativeHubNovelSetupStatus,
   CreativeHubProductionStatus,
@@ -25,6 +26,9 @@ interface CreativeHubSidebarProps {
   novelSetup?: CreativeHubNovelSetupStatus | null;
   latestTurnSummary?: CreativeHubTurnSummary | null;
   currentCheckpointId?: string | null;
+  incomingAssetSummary?: CreativeHubIncomingAssetSummary | null;
+  incomingAssetCount?: number | null;
+  assetCountsByType?: Record<string, number> | null;
   modelSummary: {
     provider: string;
     model: string;
@@ -41,6 +45,19 @@ interface CreativeHubSidebarProps {
 
 function bindingValue(value: string | null | undefined): string {
   return value?.trim() || "未绑定";
+}
+
+function assetTypeLabel(assetType: string): string {
+  switch (assetType) {
+    case "world_package":
+      return "世界观包";
+    case "character_package":
+      return "角色包";
+    case "chapter_package":
+      return "章节包";
+    default:
+      return assetType;
+  }
 }
 
 function turnStatusLabel(status: CreativeHubTurnSummary["status"]): string {
@@ -211,6 +228,9 @@ export default function CreativeHubSidebar({
   novelSetup,
   latestTurnSummary,
   currentCheckpointId,
+  incomingAssetSummary,
+  incomingAssetCount,
+  assetCountsByType,
   modelSummary,
   defaultRuntimeDetailsCollapsed,
   onToggleRuntimeDetailsDefault,
@@ -334,6 +354,38 @@ export default function CreativeHubSidebar({
             </div>
             <div>知识文档: {bindings.knowledgeDocumentIds?.length ?? 0} 份</div>
           </div>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-3">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <div className="text-xs font-medium text-slate-500">资产接收状态</div>
+            <Badge variant="outline">{incomingAssetCount ?? 0} 份</Badge>
+          </div>
+          {incomingAssetSummary ? (
+            <div className="space-y-2 text-xs text-slate-700">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <div className="text-[11px] font-medium uppercase tracking-[0.16em] text-slate-500">最近接收</div>
+                <div className="mt-2 text-sm font-medium text-slate-900">{incomingAssetSummary.title}</div>
+                <div className="mt-1">{assetTypeLabel(incomingAssetSummary.assetType)}</div>
+                <div className="mt-1 text-slate-500">
+                  来源 Run {incomingAssetSummary.sourceWorkflowRunId.slice(0, 8)} / Step {incomingAssetSummary.sourceStepId.slice(0, 8)}
+                </div>
+              </div>
+              {assetCountsByType && Object.keys(assetCountsByType).length > 0 ? (
+                <div className="flex flex-wrap gap-2">
+                  {Object.entries(assetCountsByType).map(([assetType, count]) => (
+                    <Badge key={assetType} variant="secondary">
+                      {assetTypeLabel(assetType)} {count}
+                    </Badge>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ) : (
+            <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-3 text-xs text-slate-500">
+              当前线程还没有接收到来自 Writing-Assistant 的资产。
+            </div>
+          )}
         </div>
 
         {novelSetup ? (

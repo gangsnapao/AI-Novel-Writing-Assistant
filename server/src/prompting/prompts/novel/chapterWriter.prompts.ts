@@ -8,6 +8,7 @@ export interface ChapterWriterPromptInput {
   chapterOrder: number;
   chapterTitle: string;
   mode?: "draft" | "continue";
+  enforceTargetWordCount?: boolean | null;
   wordControlMode?: "prompt_only" | "balanced" | null;
   sceneIndex?: number | null;
   sceneCount?: number | null;
@@ -56,11 +57,17 @@ export const chapterWriterPrompt: PromptAsset<ChapterWriterPromptInput, string, 
     const hasTarget = typeof input.targetWordCount === "number" && input.targetWordCount > 0;
     const lengthBlock = hasTarget
       ? [
-          `本章目标长度：约 ${input.targetWordCount} 字。`,
+          input.enforceTargetWordCount
+            ? `本章目标长度：强制贴近 ${input.targetWordCount} 字。`
+            : `本章目标长度：约 ${input.targetWordCount} 字。`,
           typeof input.minWordCount === "number" && typeof input.maxWordCount === "number"
-            ? `可接受区间：${input.minWordCount}-${input.maxWordCount} 字。`
+            ? input.enforceTargetWordCount
+              ? `本次必须尽量落在 ${input.minWordCount}-${input.maxWordCount} 字之间，除非剧情完整性明显受损。`
+              : `可接受区间：${input.minWordCount}-${input.maxWordCount} 字。`
             : "",
-          "禁止明显低于目标篇幅，不够时必须继续推进新的有效情节、冲突、对话和动作，而不是草率收尾。",
+          input.enforceTargetWordCount
+            ? "禁止明显偏离目标字数；过短就继续推进有效情节，过长就主动收束并压缩无效段落。"
+            : "禁止明显低于目标篇幅，不够时必须继续推进新的有效情节、冲突、对话和动作，而不是草率收尾。",
           "禁止靠重复回顾、空泛心理独白、无信息量描写硬凑字数。",
         ].filter(Boolean).join("\n")
       : "若上下文给出目标长度，必须尽量贴近，不得明显过短。";
@@ -130,15 +137,19 @@ export const chapterWriterPrompt: PromptAsset<ChapterWriterPromptInput, string, 
       "2. 允许短回调，但不得大段复述已发生事件，不得复制上下文原句。",
       "3. 必须延续当前人物状态与局面，不得让角色行为失去动机或连续性。",
       continuationBlock ? continuationBlock : "",
+      input.enforceTargetWordCount
+        ? "4. 当前开启强制控字数，完成剧情的同时必须主动把正文收口到目标区间内。"
+        : "",
       input.wordControlMode === "balanced"
-        ? "4. 如果上下文给出了本轮建议字数与硬上限，必须优先遵守；非最后一轮不要贪写，不要试图一次完成整章。"
+        ? `${input.enforceTargetWordCount ? "5" : "4"}. 如果上下文给出了本轮建议字数与硬上限，必须优先遵守；非最后一轮不要贪写，不要试图一次完成整章。`
         : "",
       "",
       "【表达要求】",
       "1. 使用简体中文，语言自然流畅，适合网文阅读节奏。",
-      "2. 优先使用具体动作、对话与可感知细节推进，而不是抽象概述。",
-      "3. 控制无效修饰，避免长段空洞描写或“AI感”八股表达。",
-      "4. 对话应服务推进或冲突，不得成为填充内容。",
+      "2. 禁止输出繁体字；如果草稿中出现任何繁体字，必须先自行改写为自然简体中文后再输出。",
+      "3. 优先使用具体动作、对话与可感知细节推进，而不是抽象概述。",
+      "4. 控制无效修饰，避免长段空洞描写或“AI感”八股表达。",
+      "5. 对话应服务推进或冲突，不得成为填充内容。",
       "",
       "【风格与续写约束】",
       "如果存在 style constraints 或 continuation constraints，必须优先满足，视为强约束。",

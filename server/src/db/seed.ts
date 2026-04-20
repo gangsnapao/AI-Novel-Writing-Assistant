@@ -1,4 +1,4 @@
-import "dotenv/config";
+import "../loadEnv";
 import { prisma } from "./prisma";
 import {
   ensureSystemResourceStarterData,

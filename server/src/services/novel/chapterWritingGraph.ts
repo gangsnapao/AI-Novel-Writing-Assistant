@@ -1,6 +1,7 @@
 import type { BaseMessageChunk } from "@langchain/core/messages";
 import {
   parseChapterScenePlan,
+  resolveLengthBudgetContract,
   type ChapterScenePlan,
 } from "@ai-novel/shared/types/chapterLengthControl";
 import type {
@@ -14,14 +15,17 @@ import type { TaskType } from "../../llm/modelRouter";
 import { createContextBlock } from "../../prompting/core/contextBudget";
 import { runTextPrompt, streamTextPrompt } from "../../prompting/core/promptRunner";
 import {
+  buildChapterRepairContextBlocks,
   buildChapterWriterContextBlocks,
   resolveTargetWordRange,
   sanitizeWriterContextBlocks,
 } from "../../prompting/prompts/novel/chapterLayeredContext";
+import { chapterRepairPrompt } from "../../prompting/prompts/novel/review.prompts";
 import { chapterWriterPrompt } from "../../prompting/prompts/novel/chapterWriter.prompts";
 import { createChapterSceneStream } from "./chapterSceneStreaming";
 import { NovelContinuationService } from "./NovelContinuationService";
-import { joinSceneContents } from "./chapterWritingGraphShared";
+import { buildRepairBibleFallback, joinSceneContents } from "./chapterWritingGraphShared";
+import { normalizeToSimplifiedChinese } from "./runtime/chineseScriptNormalization";
 
 export interface ChapterGraphLLMOptions {
   provider?: LLMProvider;
@@ -32,6 +36,8 @@ export interface ChapterGraphLLMOptions {
 
 export interface ChapterGraphGenerateOptions extends ChapterGraphLLMOptions {
   previousChaptersSummary?: string[];
+  targetWordCount?: number;
+  enforceTargetWordCount?: boolean;
 }
 
 interface ChapterRef {
@@ -71,28 +77,52 @@ export interface ChapterStreamInput {
   options: ChapterGraphGenerateOptions;
 }
 
+interface WholeChapterLengthControlResult {
+  content: string;
+  lengthControl?: RuntimeLengthControl;
+}
+
 const continuationService = new NovelContinuationService();
 
 function countChapterCharacters(content: string): number {
   return content.replace(/\s+/g, "").trim().length;
 }
 
-function buildLengthInstruction(targetWordCount?: number | null): {
+function resolveStrictTargetWordRange(targetWordCount: number): {
+  targetWordCount: number;
+  minWordCount: number;
+  maxWordCount: number;
+} {
+  const normalizedTarget = Math.max(1, Math.round(targetWordCount));
+  return {
+    targetWordCount: normalizedTarget,
+    minWordCount: Math.max(1, Math.floor(normalizedTarget * 0.95)),
+    maxWordCount: Math.max(1, Math.ceil(normalizedTarget * 1.05)),
+  };
+}
+
+function buildLengthInstruction(targetWordCount?: number | null, enforceTargetWordCount = false): {
   targetWordCount: number | null;
   minWordCount: number | null;
   maxWordCount: number | null;
-  instruction: string;
+  enforceTargetWordCount: boolean;
 } {
-  const range = resolveTargetWordRange(targetWordCount);
+  const range = enforceTargetWordCount
+    ? (
+      targetWordCount && targetWordCount > 0
+        ? resolveStrictTargetWordRange(targetWordCount)
+        : { targetWordCount: null, minWordCount: null, maxWordCount: null }
+    )
+    : resolveTargetWordRange(targetWordCount);
   if (range.targetWordCount == null) {
     return {
       ...range,
-      instruction: "Write a complete readable chapter with enough concrete events and scene substance; do not end abruptly or obviously too short.",
+      enforceTargetWordCount,
     };
   }
   return {
     ...range,
-    instruction: `Write about ${range.targetWordCount} Chinese characters. Acceptable range: ${range.minWordCount}-${range.maxWordCount}. Do not end clearly below the minimum.`,
+    enforceTargetWordCount,
   };
 }
 
@@ -224,21 +254,17 @@ export class ChapterWritingGraph {
     return continuationGuard.content;
   }
 
-  private async enforceTargetLength(input: {
+  private async extendChapterToTarget(input: {
     novelId: string;
     novelTitle: string;
     chapter: ChapterRef;
     content: string;
     contextPackage: GenerationContextPackage;
     options: ChapterGraphLLMOptions;
+    lengthGoal: ReturnType<typeof buildLengthInstruction>;
   }): Promise<string> {
     const writeContext = input.contextPackage.chapterWriteContext;
-    const lengthGoal = buildLengthInstruction(
-      writeContext?.chapterMission.targetWordCount
-      ?? input.contextPackage.chapter.targetWordCount
-      ?? input.chapter.targetWordCount
-      ?? null,
-    );
+    const lengthGoal = input.lengthGoal;
     if (!writeContext || lengthGoal.targetWordCount == null || lengthGoal.minWordCount == null) {
       return input.content;
     }
@@ -285,6 +311,7 @@ export class ChapterWritingGraph {
         minWordCount: lengthGoal.minWordCount,
         maxWordCount: lengthGoal.maxWordCount,
         missingWordGap,
+        enforceTargetWordCount: lengthGoal.enforceTargetWordCount,
       },
       contextBlocks: sanitized.allowedBlocks,
       options: {
@@ -309,8 +336,163 @@ export class ChapterWritingGraph {
       afterLength: countChapterCharacters(merged),
       targetWordCount: lengthGoal.targetWordCount,
       minWordCount: lengthGoal.minWordCount,
+      enforceTargetWordCount: lengthGoal.enforceTargetWordCount,
     });
     return merged;
+  }
+
+  private async compressChapterToTarget(input: {
+    novelTitle: string;
+    chapter: ChapterRef;
+    content: string;
+    contextPackage: GenerationContextPackage;
+    options: ChapterGraphLLMOptions;
+    lengthGoal: ReturnType<typeof buildLengthInstruction>;
+  }): Promise<string> {
+    const writeContext = input.contextPackage.chapterWriteContext;
+    const lengthGoal = input.lengthGoal;
+    if (!writeContext || lengthGoal.targetWordCount == null || lengthGoal.maxWordCount == null) {
+      return input.content;
+    }
+
+    const currentLength = countChapterCharacters(input.content);
+    if (currentLength <= lengthGoal.maxWordCount) {
+      return input.content;
+    }
+
+    const repairContextBlocks = input.contextPackage.chapterRepairContext
+      ? buildChapterRepairContextBlocks(input.contextPackage.chapterRepairContext)
+      : undefined;
+    const repaired = await runTextPrompt({
+      asset: chapterRepairPrompt,
+      promptInput: {
+        novelTitle: input.novelTitle,
+        bibleContent: buildRepairBibleFallback(input.contextPackage),
+        chapterTitle: input.chapter.title,
+        chapterContent: input.content,
+        issuesJson: JSON.stringify([{
+          severity: "medium",
+          category: "length_control",
+          evidence: `当前正文约 ${currentLength} 字，已明显超出目标区间 ${lengthGoal.minWordCount}-${lengthGoal.maxWordCount} 字。`,
+          fixSuggestion: `在不删掉核心事件和结尾钩子的前提下压缩正文，让总字数尽量回到 ${lengthGoal.targetWordCount} 字附近。`,
+        }], null, 2),
+        ragContext: "",
+        modeHint: `压缩冗余表达、重复心理和无效过桥，把全文尽量收敛到 ${lengthGoal.targetWordCount} 字左右，优先落在 ${lengthGoal.minWordCount}-${lengthGoal.maxWordCount} 字之间。`,
+      },
+      contextBlocks: repairContextBlocks,
+      options: {
+        provider: input.options.provider,
+        model: input.options.model,
+        temperature: Math.min(0.6, input.options.temperature ?? 0.5),
+      },
+    });
+    const compressed = repaired.output.trim();
+    if (!compressed) {
+      return input.content;
+    }
+
+    this.deps.logInfo("Chapter draft auto-compressed for forced target length", {
+      chapterOrder: input.chapter.order,
+      beforeLength: currentLength,
+      afterLength: countChapterCharacters(compressed),
+      targetWordCount: lengthGoal.targetWordCount,
+      maxWordCount: lengthGoal.maxWordCount,
+    });
+    return compressed;
+  }
+
+  private buildWholeChapterLengthControl(input: {
+    targetWordCount: number;
+    finalContent: string;
+    lengthRepairPath: string[];
+    enforceTargetWordCount: boolean;
+    overlengthRepairApplied: boolean;
+  }): RuntimeLengthControl {
+    const budget = resolveLengthBudgetContract(input.targetWordCount);
+    const finalWordCount = countChapterCharacters(input.finalContent);
+    if (!budget) {
+      throw new Error("Target word count is required to build length control.");
+    }
+    return {
+      targetWordCount: budget.targetWordCount,
+      softMinWordCount: input.enforceTargetWordCount
+        ? resolveStrictTargetWordRange(budget.targetWordCount).minWordCount
+        : budget.softMinWordCount,
+      softMaxWordCount: input.enforceTargetWordCount
+        ? resolveStrictTargetWordRange(budget.targetWordCount).maxWordCount
+        : budget.softMaxWordCount,
+      hardMaxWordCount: budget.hardMaxWordCount,
+      finalWordCount,
+      variance: finalWordCount - budget.targetWordCount,
+      wordControlMode: "prompt_only",
+      enforceTargetWordCount: input.enforceTargetWordCount,
+      plannedSceneCount: 0,
+      generatedSceneCount: 0,
+      sceneResults: [],
+      closingPhaseTriggered: false,
+      hardStopsTriggered: 0,
+      lengthRepairPath: input.lengthRepairPath,
+      overlengthRepairApplied: input.overlengthRepairApplied,
+    };
+  }
+
+  private async enforceTargetLength(input: {
+    novelId: string;
+    novelTitle: string;
+    chapter: ChapterRef;
+    content: string;
+    contextPackage: GenerationContextPackage;
+    options: ChapterGraphGenerateOptions;
+  }): Promise<WholeChapterLengthControlResult> {
+    const writeContext = input.contextPackage.chapterWriteContext;
+    const lengthGoal = buildLengthInstruction(
+      writeContext?.chapterMission.targetWordCount
+      ?? input.contextPackage.chapter.targetWordCount
+      ?? input.chapter.targetWordCount
+      ?? input.options.targetWordCount
+      ?? null,
+      input.options.enforceTargetWordCount ?? false,
+    );
+    if (!writeContext || lengthGoal.targetWordCount == null || lengthGoal.minWordCount == null || lengthGoal.maxWordCount == null) {
+      return { content: input.content };
+    }
+
+    const lengthRepairPath = ["whole_chapter_prompt"];
+    let nextContent = input.content;
+    let overlengthRepairApplied = false;
+
+    if (countChapterCharacters(nextContent) < lengthGoal.minWordCount) {
+      nextContent = await this.extendChapterToTarget({
+        ...input,
+        content: nextContent,
+        lengthGoal,
+      });
+      lengthRepairPath.push("extend_for_length");
+    }
+
+    if (lengthGoal.enforceTargetWordCount && countChapterCharacters(nextContent) > lengthGoal.maxWordCount) {
+      nextContent = await this.compressChapterToTarget({
+        novelTitle: input.novelTitle,
+        chapter: input.chapter,
+        content: nextContent,
+        contextPackage: input.contextPackage,
+        options: input.options,
+        lengthGoal,
+      });
+      overlengthRepairApplied = true;
+      lengthRepairPath.push("compress_to_target");
+    }
+
+    return {
+      content: nextContent,
+      lengthControl: this.buildWholeChapterLengthControl({
+        targetWordCount: lengthGoal.targetWordCount,
+        finalContent: nextContent,
+        lengthRepairPath,
+        enforceTargetWordCount: lengthGoal.enforceTargetWordCount,
+        overlengthRepairApplied,
+      }),
+    };
   }
 
   private resolveScenePlan(input: {
@@ -345,6 +527,7 @@ export class ChapterWritingGraph {
       finalWordCount,
       variance: finalWordCount - input.scenePlan.lengthBudget.targetWordCount,
       wordControlMode: resolvedMode,
+      enforceTargetWordCount: false,
       plannedSceneCount: input.scenePlan.scenes.length,
       generatedSceneCount: input.sceneResults.filter((scene) => scene.actualWordCount > 0).length,
       sceneResults: input.sceneResults,
@@ -449,7 +632,10 @@ export class ChapterWritingGraph {
     // Scene-driven generation is currently disabled. Even if sceneCards exist,
     // chapter writing should run as a single whole-chapter pass.
 
-    const targetRange = resolveTargetWordRange(chapterWriteContext.chapterMission.targetWordCount);
+    const targetRange = buildLengthInstruction(
+      chapterWriteContext.chapterMission.targetWordCount,
+      input.options.enforceTargetWordCount ?? false,
+    );
     const builtBlocks = buildChapterWriterContextBlocks(chapterWriteContext);
     const sanitized = sanitizeWriterContextBlocks(builtBlocks);
     if (sanitized.removedBlockIds.length > 0) {
@@ -469,6 +655,7 @@ export class ChapterWritingGraph {
         targetWordCount: chapterWriteContext.chapterMission.targetWordCount ?? null,
         minWordCount: targetRange.minWordCount,
         maxWordCount: targetRange.maxWordCount,
+        enforceTargetWordCount: input.options.enforceTargetWordCount ?? false,
       },
       contextBlocks: sanitized.allowedBlocks,
       options: {
@@ -503,13 +690,22 @@ export class ChapterWritingGraph {
           contextPackage,
           options: input.options,
         });
+        const scriptNormalized = normalizeToSimplifiedChinese(lengthAdjusted.content);
+        if (scriptNormalized.converted) {
+          this.deps.logInfo("Normalized chapter draft to simplified Chinese", {
+            chapterOrder: input.chapter.order,
+          });
+        }
         await this.deps.saveDraftAndArtifacts(
           input.novelId,
           input.chapter.id,
-          lengthAdjusted,
+          scriptNormalized.content,
           "drafted",
         );
-        return { finalContent: lengthAdjusted };
+        return {
+          finalContent: scriptNormalized.content,
+          lengthControl: lengthAdjusted.lengthControl,
+        };
       },
     };
   }

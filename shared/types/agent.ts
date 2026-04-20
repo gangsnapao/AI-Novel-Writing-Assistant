@@ -204,3 +204,44 @@ export interface AgentRunDetail {
   sourceResource?: ResourceRef | null;
   targetResources?: ResourceRef[];
 }
+
+export const AGENT_PROFILE_NODE_TYPES = ["llm_task", "review_gate", "multi_agent_task"] as const;
+export type AgentProfileNodeType = typeof AGENT_PROFILE_NODE_TYPES[number];
+
+export interface AgentProfile {
+  id: string;
+  key: string;
+  name: string;
+  role: string;
+  description: string;
+  defaultModelRoute: string;
+  defaultPromptAssetKey?: string | null;
+  allowedNodeTypes: AgentProfileNodeType[];
+  toolCapabilities: string[];
+  isSystem: boolean;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateAgentProfileRequest {
+  key: string;
+  name: string;
+  role: string;
+  description: string;
+  defaultModelRoute: string;
+  defaultPromptAssetKey?: string;
+  allowedNodeTypes: AgentProfileNodeType[];
+  toolCapabilities?: string[];
+}
+
+export interface UpdateAgentProfileRequest {
+  name?: string;
+  role?: string;
+  description?: string;
+  defaultModelRoute?: string;
+  defaultPromptAssetKey?: string | null;
+  allowedNodeTypes?: AgentProfileNodeType[];
+  toolCapabilities?: string[];
+  isActive?: boolean;
+}

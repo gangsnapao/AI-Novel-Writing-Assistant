@@ -1,6 +1,35 @@
 import type { PlannerInput } from "../types";
 import { listPlannerSemanticDefinitions } from "../toolRegistry";
 
+const SUPPORTED_INTENTS = new Set([
+  "social_opening",
+  "list_novels",
+  "list_base_characters",
+  "list_worlds",
+  "query_task_status",
+  "create_novel",
+  "select_novel_workspace",
+  "bind_world_to_novel",
+  "unbind_world_from_novel",
+  "produce_novel",
+  "query_novel_production_status",
+  "query_novel_title",
+  "query_chapter_content",
+  "query_progress",
+  "inspect_failure_reason",
+  "write_chapter",
+  "rewrite_chapter",
+  "save_chapter_draft",
+  "start_pipeline",
+  "inspect_characters",
+  "inspect_timeline",
+  "inspect_world",
+  "search_knowledge",
+  "ideate_novel_setup",
+  "general_chat",
+  "unknown",
+]);
+
 const INTENT_ALIAS_MAP: Record<string, string> = {
   complete_novel: "produce_novel",
   finish_novel: "produce_novel",
@@ -307,9 +336,10 @@ export function normalizeIntentPayload(raw: unknown, input: PlannerInput): Recor
   if (typeof payload.intent === "string" && payload.intent.trim()) {
     const rawIntent = payload.intent.trim();
     const semanticAliases = buildSemanticIntentAliasMap();
-    normalized.intent = semanticAliases[normalizeIntentAliasKey(rawIntent)]
+    const resolvedIntent = semanticAliases[normalizeIntentAliasKey(rawIntent)]
       ?? INTENT_ALIAS_MAP[rawIntent]
       ?? rawIntent;
+    normalized.intent = SUPPORTED_INTENTS.has(resolvedIntent) ? resolvedIntent : "unknown";
   }
 
   if (payload.novelTitle == null || (typeof payload.novelTitle === "string" && !payload.novelTitle.trim())) {

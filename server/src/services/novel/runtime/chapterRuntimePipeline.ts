@@ -36,7 +36,15 @@ export interface FinalizedRuntimeResult {
 
 export interface AssembledRuntimeChapter {
   novel: { id: string; title: string };
-  chapter: { id: string; title: string; order: number; content: string | null; expectation: string | null };
+  chapter: {
+    id: string;
+    title: string;
+    order: number;
+    content: string | null;
+    expectation: string | null;
+    targetWordCount?: number | null;
+    sceneCards?: string | null;
+  };
   contextPackage: GenerationContextPackage;
 }
 

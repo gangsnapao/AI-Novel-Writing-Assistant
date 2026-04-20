@@ -6,6 +6,12 @@ import type {
   CreativeHubThreadHistoryItem,
   CreativeHubThreadState,
 } from "@ai-novel/shared/types/creativeHub";
+import type {
+  ApplyDraftAssetRequest,
+  CreativeHubApplyRecord,
+  CreativeHubApplyResult,
+  CreativeHubDraftAsset,
+} from "@ai-novel/shared/types/creativeHubAssets";
 import { API_BASE_URL } from "@/lib/constants";
 import { apiClient } from "./client";
 
@@ -55,6 +61,63 @@ export async function getCreativeHubThreadState(threadId: string): Promise<ApiRe
 export async function getCreativeHubThreadHistory(threadId: string): Promise<ApiResponse<CreativeHubThreadHistoryItem[]>> {
   const resolvedThreadId = ensureThreadId(threadId);
   const { data } = await apiClient.get<ApiResponse<CreativeHubThreadHistoryItem[]>>(`/creative-hub/threads/${resolvedThreadId}/history`);
+  return data;
+}
+
+export async function getCreativeHubThreadAssets(threadId: string): Promise<ApiResponse<CreativeHubDraftAsset[]>> {
+  const resolvedThreadId = ensureThreadId(threadId);
+  const { data } = await apiClient.get<ApiResponse<CreativeHubDraftAsset[]>>(`/creative-hub/threads/${resolvedThreadId}/assets`);
+  return data;
+}
+
+export async function getCreativeHubApplyRecords(threadId: string): Promise<ApiResponse<CreativeHubApplyRecord[]>> {
+  const resolvedThreadId = ensureThreadId(threadId);
+  const { data } = await apiClient.get<ApiResponse<CreativeHubApplyRecord[]>>(
+    `/creative-hub/threads/${resolvedThreadId}/apply-records`,
+  );
+  return data;
+}
+
+export async function createCreativeHubDraftAsset(
+  threadId: string,
+  payload: { sourcePackageId: string },
+): Promise<ApiResponse<CreativeHubDraftAsset>> {
+  const resolvedThreadId = ensureThreadId(threadId);
+  const { data } = await apiClient.post<ApiResponse<CreativeHubDraftAsset>>(
+    `/creative-hub/threads/${resolvedThreadId}/assets`,
+    payload,
+  );
+  return data;
+}
+
+export async function refineCreativeHubDraftAsset(
+  threadId: string,
+  assetId: string,
+  payload?: {
+    provider?: string;
+    model?: string;
+    temperature?: number;
+    maxTokens?: number;
+  },
+): Promise<ApiResponse<CreativeHubDraftAsset>> {
+  const resolvedThreadId = ensureThreadId(threadId);
+  const { data } = await apiClient.post<ApiResponse<CreativeHubDraftAsset>>(
+    `/creative-hub/threads/${resolvedThreadId}/assets/${assetId}/refine`,
+    payload ?? {},
+  );
+  return data;
+}
+
+export async function applyCreativeHubDraftAsset(
+  threadId: string,
+  assetId: string,
+  payload?: ApplyDraftAssetRequest,
+): Promise<ApiResponse<CreativeHubApplyResult>> {
+  const resolvedThreadId = ensureThreadId(threadId);
+  const { data } = await apiClient.post<ApiResponse<CreativeHubApplyResult>>(
+    `/creative-hub/threads/${resolvedThreadId}/assets/${assetId}/apply`,
+    payload ?? {},
+  );
   return data;
 }
 

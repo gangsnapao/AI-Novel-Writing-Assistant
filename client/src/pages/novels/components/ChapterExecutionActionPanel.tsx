@@ -6,6 +6,8 @@ import AiButton from "@/components/common/AiButton";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import ChapterExecutionStatusFlow from "./ChapterExecutionStatusFlow";
 import {
   chapterHasPreparationAssets,
@@ -28,10 +30,21 @@ interface ChapterExecutionActionPanelProps {
     conflictLevel: number;
     pace: "slow" | "balanced" | "fast";
     aiFreedom: "low" | "medium" | "high";
+    forceTargetWordCount: boolean;
+    customTargetWordCount: number;
+    useCustomTargetWordCount: boolean;
   };
   onStrategyChange: (
-    field: "runMode" | "wordSize" | "conflictLevel" | "pace" | "aiFreedom",
-    value: string | number,
+    field:
+      | "runMode"
+      | "wordSize"
+      | "conflictLevel"
+      | "pace"
+      | "aiFreedom"
+      | "forceTargetWordCount"
+      | "customTargetWordCount"
+      | "useCustomTargetWordCount",
+    value: string | number | boolean,
   ) => void;
   onApplyStrategy: () => void;
   isApplyingStrategy: boolean;
@@ -416,6 +429,54 @@ export default function ChapterExecutionActionPanel(props: ChapterExecutionActio
                 <option value="long">长</option>
               </select>
             </label>
+            <div className="rounded-xl border border-border/70 bg-muted/15 p-3">
+              <div className="flex items-start justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="text-xs font-medium text-foreground">自定义目标字数</div>
+                  <div className="text-xs leading-5 text-muted-foreground">
+                    打开后可直接指定目标字数；不打开时，仍按上面的短/中/长推荐值走。
+                  </div>
+                </div>
+                <Switch
+                  checked={strategy.useCustomTargetWordCount}
+                  onCheckedChange={(checked) => {
+                    onStrategyChange("useCustomTargetWordCount", checked);
+                    if (!checked && strategy.forceTargetWordCount) {
+                      onStrategyChange("forceTargetWordCount", false);
+                    }
+                  }}
+                  aria-label="启用自定义目标字数"
+                />
+              </div>
+              <div className="mt-3 grid gap-3">
+                <label htmlFor="chapter-strategy-custom-word-count" className="space-y-1 text-xs text-muted-foreground">
+                  <span>目标字数</span>
+                  <Input
+                    id="chapter-strategy-custom-word-count"
+                    type="number"
+                    min={500}
+                    step={100}
+                    value={strategy.customTargetWordCount}
+                    disabled={!strategy.useCustomTargetWordCount}
+                    onChange={(event) => onStrategyChange("customTargetWordCount", Number(event.target.value || 0))}
+                  />
+                </label>
+                <div className="flex items-start justify-between gap-3 rounded-lg border border-dashed border-border/70 px-3 py-2">
+                  <div className="space-y-1">
+                    <div className="text-xs font-medium text-foreground">强制控字数</div>
+                    <div className="text-xs leading-5 text-muted-foreground">
+                      写作时会把目标字数当成强约束，生成后还会尝试自动补足或压缩到更接近目标。
+                    </div>
+                  </div>
+                  <Switch
+                    checked={strategy.forceTargetWordCount}
+                    disabled={!strategy.useCustomTargetWordCount}
+                    onCheckedChange={(checked) => onStrategyChange("forceTargetWordCount", checked)}
+                    aria-label="强制控制章节字数"
+                  />
+                </div>
+              </div>
+            </div>
             <label htmlFor="chapter-strategy-conflict" className="space-y-1 text-xs text-muted-foreground">
               <span>冲突强度</span>
               <input

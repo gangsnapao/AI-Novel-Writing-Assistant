@@ -276,10 +276,21 @@ export interface ChapterTabViewProps {
     conflictLevel: number;
     pace: "slow" | "balanced" | "fast";
     aiFreedom: "low" | "medium" | "high";
+    forceTargetWordCount: boolean;
+    customTargetWordCount: number;
+    useCustomTargetWordCount: boolean;
   };
   onStrategyChange: (
-    field: "runMode" | "wordSize" | "conflictLevel" | "pace" | "aiFreedom",
-    value: string | number,
+    field:
+      | "runMode"
+      | "wordSize"
+      | "conflictLevel"
+      | "pace"
+      | "aiFreedom"
+      | "forceTargetWordCount"
+      | "customTargetWordCount"
+      | "useCustomTargetWordCount",
+    value: string | number | boolean,
   ) => void;
   onApplyStrategy: () => void;
   isApplyingStrategy: boolean;

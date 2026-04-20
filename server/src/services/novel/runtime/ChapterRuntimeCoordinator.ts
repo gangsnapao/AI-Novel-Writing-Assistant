@@ -5,6 +5,7 @@ import type {
   GenerationContextPackage,
   RuntimeStyleDetectionReport,
 } from "@ai-novel/shared/types/chapterRuntime";
+import { normalizeChapterScenePlan, resolveLengthBudgetContract } from "@ai-novel/shared/types/chapterLengthControl";
 import { prisma } from "../../../db/prisma";
 import { auditService } from "../../audit/AuditService";
 import { buildSyntheticPayoffIssues } from "../../payoff/payoffLedgerShared";
@@ -26,6 +27,7 @@ import {
   type PipelineRuntimeInput,
   type PipelineRuntimeResult,
 } from "./chapterRuntimePipeline";
+import { normalizeToSimplifiedChinese } from "./chineseScriptNormalization";
 
 interface AgentRuntimeLike {
   createChapterGenRun: (novelId: string, chapterId: string, chapterOrder: number) => Promise<string>;
@@ -169,6 +171,79 @@ export class ChapterRuntimeCoordinator {
     };
   }
 
+  private getRequestedTargetWordCount(request: ChapterRuntimeRequestInput): number | null {
+    if (!Number.isFinite(request.targetWordCount) || (request.targetWordCount ?? 0) <= 0) {
+      return null;
+    }
+    return Math.round(request.targetWordCount as number);
+  }
+
+  private applyRequestOverridesToAssembled(
+    assembled: AssembledRuntimeChapter,
+    request: ChapterRuntimeRequestInput,
+  ): AssembledRuntimeChapter {
+    const requestedTargetWordCount = this.getRequestedTargetWordCount(request);
+    if (requestedTargetWordCount == null) {
+      return assembled;
+    }
+
+    const patchWriteContext = <T extends GenerationContextPackage["chapterWriteContext"]>(
+      writeContext: T,
+    ): T => {
+      if (!writeContext) {
+        return writeContext;
+      }
+      let scenePlan: typeof writeContext.scenePlan = writeContext.scenePlan ?? null;
+      if (scenePlan) {
+        try {
+          scenePlan = normalizeChapterScenePlan(scenePlan, requestedTargetWordCount);
+        } catch {
+          scenePlan = writeContext.scenePlan ?? null;
+        }
+      }
+      return {
+        ...writeContext,
+        chapterMission: {
+          ...writeContext.chapterMission,
+          targetWordCount: requestedTargetWordCount,
+        },
+        lengthBudget: resolveLengthBudgetContract(requestedTargetWordCount),
+        scenePlan,
+      } as T;
+    };
+
+    const chapterWriteContext = patchWriteContext(assembled.contextPackage.chapterWriteContext);
+    const chapterReviewContext = patchWriteContext(assembled.contextPackage.chapterReviewContext);
+    const chapterRepairWriteContext = patchWriteContext(assembled.contextPackage.chapterRepairContext?.writeContext);
+
+    return {
+      ...assembled,
+      chapter: {
+        ...assembled.chapter,
+        targetWordCount: requestedTargetWordCount,
+      },
+      contextPackage: {
+        ...assembled.contextPackage,
+        chapter: {
+          ...assembled.contextPackage.chapter,
+          targetWordCount: requestedTargetWordCount,
+          sceneCards: chapterWriteContext?.scenePlan
+            ? JSON.stringify(chapterWriteContext.scenePlan)
+            : assembled.contextPackage.chapter.sceneCards,
+        },
+        chapterMission: chapterWriteContext?.chapterMission ?? assembled.contextPackage.chapterMission,
+        chapterWriteContext,
+        chapterReviewContext,
+        chapterRepairContext: assembled.contextPackage.chapterRepairContext
+          ? {
+            ...assembled.contextPackage.chapterRepairContext,
+            writeContext: chapterRepairWriteContext ?? assembled.contextPackage.chapterRepairContext.writeContext,
+          }
+          : assembled.contextPackage.chapterRepairContext,
+      },
+    };
+  }
+
   async createChapterStream(
     novelId: string,
     chapterId: string,
@@ -182,7 +257,10 @@ export class ChapterRuntimeCoordinator {
     await this.deps.ensureNovelCharacters(novelId, "generate chapter content");
     await this.markChapterStatus(chapterId, "generating");
 
-    const assembled = await this.deps.assembler.assemble(novelId, chapterId, request);
+    const assembled = this.applyRequestOverridesToAssembled(
+      await this.deps.assembler.assemble(novelId, chapterId, request),
+      request,
+    );
     this.assertStateDrivenReady(assembled.contextPackage);
     const agentRuntime = this.getAgentRuntime();
 
@@ -260,13 +338,18 @@ export class ChapterRuntimeCoordinator {
   ): Promise<PipelineRuntimeResult> {
     const request = this.deps.validateRequest(options);
     await this.markChapterStatus(chapterId, "generating");
-    const assembled = await this.deps.assembler.assemble(novelId, chapterId, request);
-    this.assertStateDrivenReady(assembled.contextPackage);
     return runPipelineChapterWithRuntime(
       {
         validateRequest: () => request,
         ensureNovelCharacters: this.deps.ensureNovelCharacters,
-        assemble: async () => assembled as AssembledRuntimeChapter,
+        assemble: async (targetNovelId, targetChapterId, targetRequest) => {
+          const assembled = this.applyRequestOverridesToAssembled(
+            await this.deps.assembler.assemble(targetNovelId, targetChapterId, targetRequest),
+            targetRequest,
+          );
+          this.assertStateDrivenReady(assembled.contextPackage);
+          return assembled as AssembledRuntimeChapter;
+        },
         generateDraftFromWriter: (input) => this.generateDraftFromWriter(input),
         saveDraftAndArtifacts: (targetNovelId, targetChapterId, content, generationState) =>
           this.deps.artifactSyncService.saveDraftAndArtifacts(targetNovelId, targetChapterId, content, generationState),
@@ -357,19 +440,21 @@ export class ChapterRuntimeCoordinator {
     runId: string | null;
     startMs: number | null;
   }): Promise<FinalizeChapterContentResult> {
+    const inputNormalized = normalizeToSimplifiedChinese(input.content);
     const styleReview = await this.runStyleReview({
       novelId: input.novelId,
       chapterId: input.chapterId,
       request: input.request,
       contextPackage: input.contextPackage,
-      content: input.content,
+      content: inputNormalized.content,
     });
+    const finalContent = normalizeToSimplifiedChinese(styleReview.finalContent).content;
 
     if (styleReview.autoRewritten) {
       await this.deps.artifactSyncService.saveDraftAndArtifacts(
         input.novelId,
         input.chapterId,
-        styleReview.finalContent,
+        finalContent,
         "repaired",
       );
     }
@@ -378,7 +463,7 @@ export class ChapterRuntimeCoordinator {
       provider: input.request.provider,
       model: input.request.model,
       temperature: input.request.temperature,
-      content: styleReview.finalContent,
+      content: finalContent,
       contextPackage: input.contextPackage,
       lengthControl: input.lengthControl,
     });
@@ -410,11 +495,14 @@ export class ChapterRuntimeCoordinator {
       chapterId: input.chapterId,
       request: input.request,
       contextPackage: input.contextPackage,
-      finalContent: styleReview.finalContent,
+      finalContent,
       lengthControl: input.lengthControl,
       auditResult,
       activeOpenConflicts,
-      styleReview,
+      styleReview: {
+        ...styleReview,
+        finalContent,
+      },
       runId: input.runId,
     });
     await this.markChapterStatus(
@@ -422,12 +510,15 @@ export class ChapterRuntimeCoordinator {
       runtimePackage.audit.hasBlockingIssues ? "needs_repair" : "pending_review",
     );
 
-    await this.finishTraceRun(input.runId, styleReview.finalContent.length, input.startMs);
+    await this.finishTraceRun(input.runId, finalContent.length, input.startMs);
 
     return {
-      finalContent: styleReview.finalContent,
+      finalContent,
       runtimePackage,
-      styleReview,
+      styleReview: {
+        ...styleReview,
+        finalContent,
+      },
     };
   }
 

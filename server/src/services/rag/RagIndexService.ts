@@ -29,9 +29,22 @@ function buildJoinedText(...parts: Array<string | null | undefined>): string {
     .trim();
 }
 
+function chunkArray<T>(items: T[], size: number): T[][] {
+  const chunkSize = Math.max(1, Math.floor(size));
+  const chunks: T[][] = [];
+  for (let index = 0; index < items.length; index += chunkSize) {
+    chunks.push(items.slice(index, index + chunkSize));
+  }
+  return chunks;
+}
+
 interface PendingOwner {
   ownerType: RagOwnerType;
   ownerId: string;
+}
+
+interface RagJobStatusUpdateOptions {
+  bestEffort?: boolean;
 }
 
 export interface RagJobProgressSnapshot {
@@ -83,6 +96,54 @@ export class RagIndexService {
     private readonly vectorStoreService: VectorStoreService,
   ) {}
 
+  private isJobMutationTimeout(error: unknown): boolean {
+    const message = error instanceof Error ? error.message : String(error ?? "");
+    return /operation has timed out/i.test(message);
+  }
+
+  private logJobMutationTimeout(
+    action: "status" | "progress",
+    jobId: string,
+    error: unknown,
+    meta?: Record<string, unknown>,
+  ): void {
+    const message = error instanceof Error ? error.message : String(error ?? "unknown error");
+    console.warn(`[RAG][Index] ${action} update skipped after timeout.`, {
+      jobId,
+      error: message,
+      ...(meta ?? {}),
+    });
+  }
+
+  private shouldSkipProgressWrite(
+    previous: RagJobProgressSnapshot | undefined,
+    next: RagJobProgressSnapshot,
+  ): boolean {
+    if (!previous || previous.stage !== next.stage) {
+      return false;
+    }
+
+    const previousMs = Date.parse(previous.updatedAt);
+    if (!Number.isFinite(previousMs)) {
+      return false;
+    }
+
+    const elapsedMs = Date.now() - previousMs;
+    const percentDelta = Math.abs((next.percent ?? 0) - (previous.percent ?? 0));
+    const countersChanged = previous.current !== next.current
+      || previous.total !== next.total
+      || previous.documents !== next.documents
+      || previous.chunks !== next.chunks;
+    const detailChanged = (previous.detail ?? "") !== (next.detail ?? "");
+    const labelChanged = previous.label !== next.label;
+
+    return elapsedMs < 1500
+      && percentDelta < 0.05
+      && !countersChanged
+      && !detailChanged
+      && !labelChanged;
+  }
+
   private parseJobPayload(payloadJson: string | null): RagJobPayloadRecord {
     if (!payloadJson) {
       return {};
@@ -128,13 +189,27 @@ export class RagIndexService {
       return;
     }
     const payload = this.parseJobPayload(record.payloadJson);
-    payload.progress = this.createProgressSnapshot(progress);
-    await prisma.ragIndexJob.update({
-      where: { id: jobId },
-      data: {
-        payloadJson: JSON.stringify(payload),
-      },
-    });
+    const nextProgress = this.createProgressSnapshot(progress);
+    if (this.shouldSkipProgressWrite(payload.progress, nextProgress)) {
+      return;
+    }
+    payload.progress = nextProgress;
+    try {
+      await prisma.ragIndexJob.update({
+        where: { id: jobId },
+        data: {
+          payloadJson: JSON.stringify(payload),
+        },
+      });
+    } catch (error) {
+      if (this.isJobMutationTimeout(error)) {
+        this.logJobMutationTimeout("progress", jobId, error, {
+          stage: nextProgress.stage,
+        });
+        return;
+      }
+      throw error;
+    }
   }
 
   private serializeJob(job: RagIndexJob): RagJobSummaryRecord {
@@ -186,6 +261,15 @@ export class RagIndexService {
       }
     }
     return { vectors, provider, model };
+  }
+
+  private async deletePointsInChunks(pointIds: string[]): Promise<void> {
+    if (pointIds.length === 0) {
+      return;
+    }
+    for (const batch of chunkArray(pointIds, 200)) {
+      await this.vectorStoreService.deletePoints(batch);
+    }
   }
 
   private async loadSourceDocuments(ownerType: RagOwnerType, ownerId: string, tenantId: string): Promise<RagSourceDocument[]> {
@@ -600,23 +684,6 @@ export class RagIndexService {
       percent: 0.15,
     });
     await this.assertJobNotCancelled(jobId);
-    const embedding = await this.embedTextsInBatches(splitTexts, async ({ processed, total, batchIndex, totalBatches }) => {
-      await this.updateJobProgress(jobId, {
-        stage: "embedding",
-        label: "生成向量",
-        detail: `正在生成向量，第 ${batchIndex}/${totalBatches} 批。`,
-        current: processed,
-        total,
-        documents: docs.length,
-        chunks: total,
-        percent: 0.15 + (total > 0 ? (processed / total) * 0.5 : 0),
-      });
-    });
-    await this.assertJobNotCancelled(jobId);
-    for (const candidate of candidates) {
-      candidate.embedProvider = embedding.provider;
-      candidate.embedModel = embedding.model;
-    }
     if (candidates.length === 0) {
       await this.updateJobProgress(jobId, {
         stage: "deleting_existing",
@@ -637,102 +704,132 @@ export class RagIndexService {
       });
       return { chunks: 0 };
     }
-    if (embedding.vectors.length !== candidates.length) {
-      throw new Error("RAG embedding 数量与 chunk 数量不一致。");
-    }
-
-    const vectorSize = embedding.vectors[0]?.length ?? 0;
-    await this.updateJobProgress(jobId, {
-      stage: "ensuring_collection",
-      label: "校验集合",
-      detail: `正在校验向量集合，目标维度 ${vectorSize}。`,
-      current: candidates.length,
-      total: candidates.length,
-      documents: docs.length,
-      chunks: candidates.length,
-      percent: 0.7,
-    });
-    await this.assertJobNotCancelled(jobId);
-    await this.vectorStoreService.ensureCollection(vectorSize);
-
+    const candidateBatches = chunkArray(candidates, ragConfig.embeddingBatchSize);
     const existing = await prisma.knowledgeChunk.findMany({
       where: { tenantId, ownerType, ownerId },
       select: { id: true },
     });
-    await this.assertJobNotCancelled(jobId);
-    if (existing.length > 0) {
-      await this.updateJobProgress(jobId, {
-        stage: "deleting_existing",
-        label: "清理旧索引",
-        detail: `发现 ${existing.length} 条旧分块，正在清理。`,
-        current: existing.length,
-        total: existing.length,
-        documents: docs.length,
-        chunks: candidates.length,
-        percent: 0.8,
-      });
-      await this.assertJobNotCancelled(jobId);
-      await this.vectorStoreService.deletePoints(existing.map((item) => item.id));
-    } else {
-      await this.updateJobProgress(jobId, {
-        stage: "deleting_existing",
-        label: "清理旧索引",
-        detail: "未发现旧分块，准备写入新索引。",
-        current: 0,
-        total: 0,
-        documents: docs.length,
-        chunks: candidates.length,
-        percent: 0.8,
-      });
-    }
-
-    await this.updateJobProgress(jobId, {
-      stage: "upserting_vectors",
-      label: "写入向量库",
-      detail: `正在向 Qdrant 写入 ${candidates.length} 个分块。`,
-      current: candidates.length,
-      total: candidates.length,
-      documents: docs.length,
-      chunks: candidates.length,
-      percent: 0.9,
-    });
-    await this.assertJobNotCancelled(jobId);
-    await this.vectorStoreService.upsertPoints(
-      candidates.map((item, index) => ({
-        id: item.id,
-        vector: embedding.vectors[index],
-        payload: {
-          tenantId: item.tenantId,
-          ownerType: item.ownerType,
-          ownerId: item.ownerId,
-          novelId: item.novelId,
-          worldId: item.worldId,
-          title: item.title,
-          chunkText: item.chunkText,
-          chunkHash: item.chunkHash,
-          chunkOrder: item.chunkOrder,
-          metadataJson: item.metadataJson,
-        },
-      })),
-    );
+    const writtenIds: string[] = [];
+    let collectionEnsured = false;
+    let processed = 0;
 
     try {
-      await this.updateJobProgress(jobId, {
-        stage: "writing_metadata",
-        label: "写入索引元数据",
-        detail: `正在写入 ${candidates.length} 条本地索引记录。`,
-        current: candidates.length,
-        total: candidates.length,
-        documents: docs.length,
-        chunks: candidates.length,
-        percent: 0.97,
-      });
-      await prisma.$transaction(async (tx) => {
-        await tx.knowledgeChunk.deleteMany({
-          where: { tenantId, ownerType, ownerId },
+      for (let batchIndex = 0; batchIndex < candidateBatches.length; batchIndex += 1) {
+        const batchCandidates = candidateBatches[batchIndex];
+        const batchTexts = batchCandidates.map((item) => item.chunkText);
+        await this.assertJobNotCancelled(jobId);
+        const embedding = await this.embedTextsInBatches(batchTexts, async ({ processed: batchProcessed, total }) => {
+          await this.updateJobProgress(jobId, {
+            stage: "embedding",
+            label: "生成向量",
+            detail: `正在生成向量，第 ${batchIndex + 1}/${candidateBatches.length} 批。`,
+            current: processed + batchProcessed,
+            total: candidates.length,
+            documents: docs.length,
+            chunks: candidates.length,
+            percent: 0.15 + (candidates.length > 0 ? ((processed + Math.min(batchProcessed, total)) / candidates.length) * 0.45 : 0),
+          });
         });
-        await tx.knowledgeChunk.createMany({
-          data: candidates.map((item) => ({
+        await this.assertJobNotCancelled(jobId);
+
+        if (embedding.vectors.length !== batchCandidates.length) {
+          throw new Error("RAG embedding 数量与 chunk 数量不一致。");
+        }
+
+        batchCandidates.forEach((candidate) => {
+          candidate.embedProvider = embedding.provider;
+          candidate.embedModel = embedding.model;
+        });
+
+        if (!collectionEnsured) {
+          const vectorSize = embedding.vectors[0]?.length ?? 0;
+          await this.updateJobProgress(jobId, {
+            stage: "ensuring_collection",
+            label: "校验集合",
+            detail: `正在校验向量集合，目标维度 ${vectorSize}。`,
+            current: processed,
+            total: candidates.length,
+            documents: docs.length,
+            chunks: candidates.length,
+            percent: 0.65,
+          });
+          await this.assertJobNotCancelled(jobId);
+          await this.vectorStoreService.ensureCollection(vectorSize);
+          collectionEnsured = true;
+
+          if (existing.length > 0) {
+            await this.updateJobProgress(jobId, {
+              stage: "deleting_existing",
+              label: "清理旧索引",
+              detail: `发现 ${existing.length} 条旧分块，正在清理。`,
+              current: existing.length,
+              total: existing.length,
+              documents: docs.length,
+              chunks: candidates.length,
+              percent: 0.72,
+            });
+            await this.assertJobNotCancelled(jobId);
+            await this.deletePointsInChunks(existing.map((item) => item.id));
+          } else {
+            await this.updateJobProgress(jobId, {
+              stage: "deleting_existing",
+              label: "清理旧索引",
+              detail: "未发现旧分块，准备写入新索引。",
+              current: 0,
+              total: 0,
+              documents: docs.length,
+              chunks: candidates.length,
+              percent: 0.72,
+            });
+          }
+
+          await prisma.knowledgeChunk.deleteMany({
+            where: { tenantId, ownerType, ownerId },
+          });
+        }
+
+        await this.updateJobProgress(jobId, {
+          stage: "upserting_vectors",
+          label: "写入向量库",
+          detail: `正在写入第 ${batchIndex + 1}/${candidateBatches.length} 批向量。`,
+          current: processed,
+          total: candidates.length,
+          documents: docs.length,
+          chunks: candidates.length,
+          percent: 0.78 + (candidates.length > 0 ? (processed / candidates.length) * 0.14 : 0),
+        });
+        await this.assertJobNotCancelled(jobId);
+        await this.vectorStoreService.upsertPoints(
+          batchCandidates.map((item, index) => ({
+            id: item.id,
+            vector: embedding.vectors[index],
+            payload: {
+              tenantId: item.tenantId,
+              ownerType: item.ownerType,
+              ownerId: item.ownerId,
+              novelId: item.novelId,
+              worldId: item.worldId,
+              title: item.title,
+              chunkText: item.chunkText,
+              chunkHash: item.chunkHash,
+              chunkOrder: item.chunkOrder,
+              metadataJson: item.metadataJson,
+            },
+          })),
+        );
+
+        await this.updateJobProgress(jobId, {
+          stage: "writing_metadata",
+          label: "写入索引元数据",
+          detail: `正在写入第 ${batchIndex + 1}/${candidateBatches.length} 批本地索引记录。`,
+          current: processed + batchCandidates.length,
+          total: candidates.length,
+          documents: docs.length,
+          chunks: candidates.length,
+          percent: 0.9 + (candidates.length > 0 ? ((processed + batchCandidates.length) / candidates.length) * 0.08 : 0),
+        });
+        await prisma.knowledgeChunk.createMany({
+          data: batchCandidates.map((item) => ({
             id: item.id,
             tenantId: item.tenantId,
             ownerType: item.ownerType,
@@ -752,9 +849,17 @@ export class RagIndexService {
             indexedAt: new Date(),
           })),
         });
-      });
+
+        writtenIds.push(...batchCandidates.map((item) => item.id));
+        processed += batchCandidates.length;
+      }
     } catch (error) {
-      await this.vectorStoreService.deletePoints(candidates.map((item) => item.id));
+      if (writtenIds.length > 0) {
+        await this.deletePointsInChunks(writtenIds).catch(() => {});
+      }
+      await prisma.knowledgeChunk.deleteMany({
+        where: { tenantId, ownerType, ownerId },
+      }).catch(() => {});
       throw error;
     }
 
@@ -925,7 +1030,7 @@ export class RagIndexService {
     attempts?: number;
     runAfter?: Date;
     lastError?: string | null;
-  }) {
+  }, options: RagJobStatusUpdateOptions = {}): Promise<RagIndexJob | null> {
     const current = await prisma.ragIndexJob.findUnique({
       where: { id: jobId },
       select: { status: true, payloadJson: true },
@@ -936,18 +1041,31 @@ export class RagIndexService {
     if (current.status === "cancelled" && payload.status !== "cancelled") {
       return prisma.ragIndexJob.findUnique({
         where: { id: jobId },
-      }) as Promise<RagIndexJob>;
+      });
     }
 
-    const job = await prisma.ragIndexJob.update({
-      where: { id: jobId },
-      data: {
-        status: payload.status,
-        attempts: payload.attempts,
-        runAfter: payload.runAfter,
-        lastError: payload.lastError,
-      },
-    });
+    let job: RagIndexJob | null;
+    try {
+      job = await prisma.ragIndexJob.update({
+        where: { id: jobId },
+        data: {
+          status: payload.status,
+          attempts: payload.attempts,
+          runAfter: payload.runAfter,
+          lastError: payload.lastError,
+        },
+      });
+    } catch (error) {
+      if (!options.bestEffort || !this.isJobMutationTimeout(error)) {
+        throw error;
+      }
+      this.logJobMutationTimeout("status", jobId, error, {
+        nextStatus: payload.status,
+      });
+      return prisma.ragIndexJob.findUnique({
+        where: { id: jobId },
+      });
+    }
     if (payload.status === "queued") {
       await this.updateJobProgress(job.id, {
         stage: "queued",
@@ -989,7 +1107,17 @@ export class RagIndexService {
         percent: 1,
       });
     }
-    await this.syncKnowledgeDocumentIndexStatus(job.ownerType as RagOwnerType, job.ownerId, payload.status);
+    try {
+      await this.syncKnowledgeDocumentIndexStatus(job.ownerType as RagOwnerType, job.ownerId, payload.status);
+    } catch (error) {
+      if (!options.bestEffort || !this.isJobMutationTimeout(error)) {
+        throw error;
+      }
+      this.logJobMutationTimeout("status", jobId, error, {
+        nextStatus: payload.status,
+        phase: "syncKnowledgeDocumentIndexStatus",
+      });
+    }
     return job;
   }
 

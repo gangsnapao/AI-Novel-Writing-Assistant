@@ -2,6 +2,7 @@ import type { LLMProvider } from "./llm";
 
 export const BOOK_FRAMING_MAX_COMMERCIAL_TAGS = 6;
 export const BOOK_FRAMING_COMMERCIAL_TAG_MAX_LENGTH = 20;
+export const BOOK_FRAMING_MAX_DESCRIPTION_LENGTH = 15000;
 
 export interface BookFramingSuggestion {
   targetAudience: string;

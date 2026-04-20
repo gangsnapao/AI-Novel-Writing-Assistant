@@ -1,0 +1,49 @@
+{
+  "name": "长篇标准最小闭环",
+  "description": "第一阶段最小可运行系统模板：灵感整理 -> 世界搭建 -> 人工审核。",
+  "entryNodeId": "idea_refine",
+  "exitNodeIds": ["review_gate"],
+  "tags": ["system", "phase1", "novel"],
+  "nodes": [
+    {
+      "id": "idea_refine",
+      "name": "灵感整理",
+      "type": "llm_task",
+      "agentId": "planner_agent",
+      "promptAssetKey": "workflow.idea_refine@v1",
+      "inputPolicy": "idea_plus_project_context",
+      "reviewPolicy": "none"
+    },
+    {
+      "id": "world_build",
+      "name": "世界搭建",
+      "type": "llm_task",
+      "agentId": "world_agent",
+      "promptAssetKey": "workflow.world_build@v1",
+      "inputPolicy": "world_plus_story_frame",
+      "reviewPolicy": "none"
+    },
+    {
+      "id": "review_gate",
+      "name": "人工审核",
+      "type": "review_gate",
+      "agentId": "critic_agent",
+      "inputPolicy": "full_project_context",
+      "reviewPolicy": "required"
+    }
+  ],
+  "edges": [
+    {
+      "id": "edge_idea_to_world",
+      "source": "idea_refine",
+      "target": "world_build",
+      "condition": "success"
+    },
+    {
+      "id": "edge_world_to_review",
+      "source": "world_build",
+      "target": "review_gate",
+      "condition": "success"
+    }
+  ]
+}

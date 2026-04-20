@@ -25,6 +25,7 @@ function resolveDatabaseUrl(databaseUrl?: string): string {
 const databaseUrl = resolveDatabaseUrl(process.env.DATABASE_URL);
 const adapter = new PrismaBetterSqlite3({
   url: databaseUrl,
+  timeout: 15_000,
 });
 
 export const prisma =

@@ -165,3 +165,37 @@ test("createChapterStream blocks when state-driven decision requires review firs
     /blocked until review is resolved/i,
   );
 });
+
+test("createChapterStream applies request target word count override to assembled context", async () => {
+  let writerInput = null;
+
+  const coordinator = new ChapterRuntimeCoordinator({
+    validateRequest: (input) => input,
+    ensureNovelCharacters: async () => undefined,
+    assembler: {
+      assemble: async () => createAssembledChapter(),
+    },
+    chapterWritingGraph: {
+      createChapterStream: async (input) => {
+        writerInput = input;
+        return {
+          stream: createEmptyStream(),
+          onDone: async () => ({ finalContent: "正文草稿" }),
+        };
+      },
+    },
+    agentRuntime: createAgentRuntime(),
+  });
+  coordinator.markChapterStatus = async () => undefined;
+
+  await coordinator.createChapterStream("novel-1", "chapter-1", {
+    targetWordCount: 4200,
+    enforceTargetWordCount: true,
+  });
+
+  assert.equal(writerInput.chapter.targetWordCount, 4200);
+  assert.equal(writerInput.contextPackage.chapter.targetWordCount, 4200);
+  assert.equal(writerInput.contextPackage.chapterWriteContext.chapterMission.targetWordCount, 4200);
+  assert.equal(writerInput.options.targetWordCount, 4200);
+  assert.equal(writerInput.options.enforceTargetWordCount, true);
+});

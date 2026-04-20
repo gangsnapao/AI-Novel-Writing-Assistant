@@ -44,6 +44,7 @@ const navGroups: NavGroup[] = [
       { to: "/", label: "首页", icon: House },
       { to: "/novels", label: "小说列表", icon: BookOpenText },
       { to: "/creative-hub", label: "创作中枢", icon: LayoutDashboard },
+      { to: "/writing-assistant/builder", label: "创作助手", icon: Workflow },
       { to: "/book-analysis", label: "拆书", icon: ScanSearch },
       { to: "/tasks", label: "任务中心", icon: ListTodo },
     ],

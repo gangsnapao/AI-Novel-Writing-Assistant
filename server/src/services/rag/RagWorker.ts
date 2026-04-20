@@ -65,6 +65,8 @@ export class RagWorker {
             status: "queued",
             runAfter: new Date(),
             lastError: job.lastError ?? "RAG worker restarted; interrupted job requeued.",
+          }, {
+            bestEffort: true,
           })
         ),
       );
@@ -106,6 +108,8 @@ export class RagWorker {
         status: "running",
         attempts: nextAttempt,
         lastError: null,
+      }, {
+        bestEffort: true,
       });
 
       try {
@@ -113,6 +117,8 @@ export class RagWorker {
         await this.ragIndexService.updateJobStatus(job.id, {
           status: "succeeded",
           lastError: null,
+        }, {
+          bestEffort: true,
         });
         this.logInfo("Job succeeded.", {
           jobId: job.id,
@@ -133,6 +139,8 @@ export class RagWorker {
             status: "failed",
             attempts: nextAttempt,
             lastError: message,
+          }, {
+            bestEffort: true,
           });
           this.logWarn("Job failed permanently.", {
             jobId: job.id,
@@ -149,6 +157,8 @@ export class RagWorker {
           attempts: nextAttempt,
           runAfter: new Date(Date.now() + delayMs),
           lastError: message,
+        }, {
+          bestEffort: true,
         });
         this.logWarn("Job failed and requeued.", {
           jobId: job.id,
