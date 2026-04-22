@@ -36,6 +36,87 @@ listener_summary() {
   lsof -nP -iTCP:"$port" -sTCP:LISTEN 2>/dev/null | tail -n +2 || true
 }
 
+listener_pids() {
+  local port="$1"
+  lsof -tiTCP:"$port" -sTCP:LISTEN -n -P 2>/dev/null | sort -u || true
+}
+
+pid_command() {
+  local pid="$1"
+  ps -p "$pid" -o command= 2>/dev/null || true
+}
+
+is_project_owned_listener() {
+  local pid="$1"
+  local command
+  command="$(pid_command "$pid")"
+  [[ -n "$command" && "$command" == *"$PROJECT_DIR"* ]]
+}
+
+collect_conflict_state() {
+  local port
+  typeset -gA PROJECT_CONFLICT_PIDS=()
+  typeset -gA FOREIGN_CONFLICT_PORTS=()
+
+  for port in "$@"; do
+    local pid
+    while IFS= read -r pid; do
+      [[ -z "$pid" ]] && continue
+      if is_project_owned_listener "$pid"; then
+        PROJECT_CONFLICT_PIDS["$pid"]=1
+      else
+        FOREIGN_CONFLICT_PORTS["$port"]=1
+      fi
+    done < <(listener_pids "$port")
+  done
+}
+
+wait_for_ports_clear() {
+  local port
+  for _ in {1..10}; do
+    local all_clear=1
+    for port in "$@"; do
+      if is_port_ready "$port"; then
+        all_clear=0
+        break
+      fi
+    done
+    if [[ "$all_clear" -eq 1 ]]; then
+      return 0
+    fi
+    sleep 1
+  done
+  return 1
+}
+
+cleanup_project_owned_conflicts() {
+  local pid
+  local cleaned_any=0
+
+  for pid in "${(@k)PROJECT_CONFLICT_PIDS}"; do
+    cleaned_any=1
+    echo "发现项目残留进程，正在结束 PID $pid：$(pid_command "$pid")"
+    kill "$pid" 2>/dev/null || true
+  done
+
+  if [[ "$cleaned_any" -eq 0 ]]; then
+    return 1
+  fi
+
+  if wait_for_ports_clear "$BACKEND_PORT" "$FRONTEND_PORT"; then
+    return 0
+  fi
+
+  for pid in "${(@k)PROJECT_CONFLICT_PIDS}"; do
+    if kill -0 "$pid" 2>/dev/null; then
+      echo "残留进程未正常退出，正在强制结束 PID $pid"
+      kill -9 "$pid" 2>/dev/null || true
+    fi
+  done
+
+  wait_for_ports_clear "$BACKEND_PORT" "$FRONTEND_PORT"
+}
+
 escape_for_applescript() {
   printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
 }
@@ -77,6 +158,19 @@ if [[ -n "$backend_conflict" ]] || [[ -n "$frontend_conflict" ]]; then
     open "$FRONTEND_URL"
     exit 0
   fi
+
+  collect_conflict_state "$BACKEND_PORT" "$FRONTEND_PORT"
+  if [[ "${#PROJECT_CONFLICT_PIDS[@]}" -gt 0 && "${#FOREIGN_CONFLICT_PORTS[@]}" -eq 0 ]]; then
+    echo "检测到本项目残留的开发进程占用了目标端口，正在自动清理..."
+    if cleanup_project_owned_conflicts; then
+      backend_conflict="$(listener_summary "$BACKEND_PORT")"
+      frontend_conflict="$(listener_summary "$FRONTEND_PORT")"
+    fi
+  fi
+fi
+
+if [[ -n "$backend_conflict" ]] || [[ -n "$frontend_conflict" ]]; then
+  collect_conflict_state "$BACKEND_PORT" "$FRONTEND_PORT"
 
   echo "检测到目标端口已被其他进程占用，请先释放端口后再启动。"
   if [[ -n "$backend_conflict" ]]; then
