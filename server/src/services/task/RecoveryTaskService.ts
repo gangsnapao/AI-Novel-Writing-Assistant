@@ -4,6 +4,7 @@ import type {
   TaskKind,
   UnifiedTaskDetail,
 } from "@ai-novel/shared/types/task";
+import { Prisma } from "@prisma/client";
 import { prisma } from "../../db/prisma";
 import { AppError } from "../../middleware/errorHandler";
 import { bookAnalysisService } from "../bookAnalysis/BookAnalysisService";
@@ -31,6 +32,10 @@ function toRecoverableTaskSummary(detail: UnifiedTaskDetail | null): Recoverable
     sourceRoute: detail.sourceRoute,
     recoveryHint: detail.lastError?.trim() || detail.recoveryHint,
   };
+}
+
+function isMissingStyleExtractionTaskTableError(error: unknown): boolean {
+  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2021";
 }
 
 export class RecoveryTaskService {
@@ -111,6 +116,11 @@ export class RecoveryTaskService {
         },
         select: { id: true, updatedAt: true },
         orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+      }).catch((error) => {
+        if (isMissingStyleExtractionTaskTableError(error)) {
+          return [];
+        }
+        throw error;
       }),
     ]);
 
