@@ -24,6 +24,14 @@
 - 👉 控制写作风格与叙事一致性
 - 👉 最终生成完整章节甚至整本小说
 
+## Windows 桌面版
+
+如果你只是想直接下载安装并开始使用，优先从桌面版入口进入：
+
+- 下载入口：[GitHub Releases](https://github.com/ExplosiveCoderflome/AI-Novel-Writing-Assistant/releases)
+- 最新版本页：[Latest Release](https://github.com/ExplosiveCoderflome/AI-Novel-Writing-Assistant/releases/latest)
+- 建议优先下载 `Setup.exe` 安装版；如果你不想安装，或者想放在 U 盘 / 临时目录里直接运行，再选择 `portable` 版本
+
 
 
 ## 项目定位
@@ -123,7 +131,7 @@
 
 完整历史更新见 [docs/releases/release-notes.md](./docs/releases/release-notes.md)。
 
-### 2026-04-20
+### 2026-04-23
 
 重大更新：章节执行与自动导演交接开始优先走更轻的审校与更收敛的上下文装配，长链路推进时更省 token，也更不容易因为审核或修复链路过重而中途卡住。
 
@@ -138,6 +146,8 @@
 - `创作助手` 已接进主导航和主运行链路。现在可以从流程搭建、现成流程使用、运行详情、Review Gate 到资产包回流 `Creative Hub` 走完整一条用户向路径，资产也会继续保留摘要、结构化草稿、原始输出快照和 metadata。
 - 服务启动时会补齐内置角色档案、系统工作流模板和资产包持久化兼容层，第一次切到 `创作助手` 或继续把结果发送回现有创作链路时，不需要再手工补初始化数据。
 - macOS 启动脚本 `start-ai-novel.command` 也补上了项目目录识别与 Docker 版 Qdrant 自启动；脚本放在仓库根目录或仓库上一级目录时，都能直接拉起本地开发服务并打开 `http://localhost:3002`。
+- 知识库上传长篇小说后的索引状态现在会更贴近真实执行进度。即使历史 RAG 任务很多，知识库页面也会优先看到最近仍在更新的任务，不再容易把已经开始处理的文档长期误显示成“排队中”。
+- 上传新文档、重建索引或等待向量生成时，页面会更快跟上最新运行状态，减少“后台已经在跑、前台还像没开始”的错位感。
 
 ## Windows 桌面版
 

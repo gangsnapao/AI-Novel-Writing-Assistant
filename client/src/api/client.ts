@@ -22,6 +22,11 @@ export const apiClient = axios.create({
 const ERROR_TOAST_DEDUPE_WINDOW_MS = 8_000;
 const recentErrorToastAtByKey = new Map<string, number>();
 
+const AUTO_DISMISS_SERVER_ERROR_TOAST = {
+  duration: 4000,
+  closeButton: false,
+} as const;
+
 function shouldShowErrorToast(title: string, description?: string): boolean {
   const now = Date.now();
   const key = `${title}::${description ?? ""}`;
@@ -69,10 +74,20 @@ apiClient.interceptors.response.use(
         normalizedError.details = error.response?.data;
         return Promise.reject(normalizedError);
       }
+      const isGenericServerErrorToast = title === "服务器错误，请稍后重试。";
+
       if (description) {
-        toast.error(title, { description });
+        toast.error(
+          title,
+          isGenericServerErrorToast
+            ? {
+                description,
+                ...AUTO_DISMISS_SERVER_ERROR_TOAST,
+              }
+            : { description },
+        );
       } else {
-        toast.error(title);
+        toast.error(title, isGenericServerErrorToast ? AUTO_DISMISS_SERVER_ERROR_TOAST : undefined);
       }
     }
 

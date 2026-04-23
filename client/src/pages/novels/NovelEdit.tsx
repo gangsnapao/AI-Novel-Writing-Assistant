@@ -65,6 +65,7 @@ import { isNovelWorkspaceFlowTab, scopeFromWorkspaceTab, tabFromDirectorProgress
 import { resolveChapterTitleWarning } from "@/lib/directorTaskNotice";
 import { resolveWorkflowContinuationFeedback } from "@/lib/novelWorkflowContinuation";
 import { getCandidateSelectionLink } from "@/lib/novelWorkflowTaskUi";
+import { syncAutoDirectorTaskCache } from "@/lib/taskQueryCache";
 import {
   buildContinueAutoExecutionActionLabel,
   buildTakeoverDescription,
@@ -646,6 +647,7 @@ export default function NovelEdit() {
       return continueNovelWorkflow(activeAutoDirectorTask.id);
     },
     onSuccess: async (response) => {
+      syncAutoDirectorTaskCache(queryClient, id, response.data);
       await queryClient.invalidateQueries({ queryKey: queryKeys.novels.autoDirectorTask(id) });
       await queryClient.invalidateQueries({ queryKey: queryKeys.novels.detail(id) });
       await queryClient.invalidateQueries({ queryKey: queryKeys.novels.volumeWorkspace(id) });
@@ -672,6 +674,7 @@ export default function NovelEdit() {
       });
     },
     onSuccess: async (response) => {
+      syncAutoDirectorTaskCache(queryClient, id, response.data);
       await queryClient.invalidateQueries({ queryKey: queryKeys.novels.autoDirectorTask(id) });
       await queryClient.invalidateQueries({ queryKey: queryKeys.novels.detail(id) });
       await queryClient.invalidateQueries({ queryKey: queryKeys.novels.volumeWorkspace(id) });
@@ -764,8 +767,9 @@ export default function NovelEdit() {
         resume: true,
       });
     },
-    onSuccess: async () => {
-      await invalidateAutoDirectorTaskState(activeAutoDirectorTask?.id);
+    onSuccess: async (response) => {
+      syncAutoDirectorTaskCache(queryClient, id, response.data);
+      await invalidateAutoDirectorTaskState(response.data?.id ?? activeAutoDirectorTask?.id);
       setIsTaskDrawerOpen(true);
       toast.success(`已切换到 ${llm.provider} / ${llm.model} 并重新启动自动导演。`);
     },
@@ -781,8 +785,9 @@ export default function NovelEdit() {
       }
       return retryTask("novel_workflow", activeAutoDirectorTask.id, { resume: true });
     },
-    onSuccess: async () => {
-      await invalidateAutoDirectorTaskState(activeAutoDirectorTask?.id);
+    onSuccess: async (response) => {
+      syncAutoDirectorTaskCache(queryClient, id, response.data);
+      await invalidateAutoDirectorTaskState(response.data?.id ?? activeAutoDirectorTask?.id);
       setIsTaskDrawerOpen(true);
       toast.success("自动导演已按任务原模型重新启动。");
     },
@@ -798,9 +803,10 @@ export default function NovelEdit() {
       }
       return cancelTask("novel_workflow", activeAutoDirectorTask.id);
     },
-    onSuccess: async () => {
+    onSuccess: async (response) => {
       setIsDirectorExitActionExpanded(false);
-      await invalidateAutoDirectorTaskState(activeAutoDirectorTask?.id);
+      syncAutoDirectorTaskCache(queryClient, id, response.data);
+      await invalidateAutoDirectorTaskState(response.data?.id ?? activeAutoDirectorTask?.id);
       toast.success("已提交自动导演取消请求。");
     },
     onError: (error) => {
@@ -810,6 +816,9 @@ export default function NovelEdit() {
   });
   useEffect(() => {
     if (activeAutoDirectorTask?.status !== "failed") {
+      if (autoOpenedFailedTaskId) {
+        setAutoOpenedFailedTaskId("");
+      }
       return;
     }
     if (!activeAutoDirectorTask.id || activeAutoDirectorTask.id === autoOpenedFailedTaskId) {
@@ -917,6 +926,12 @@ export default function NovelEdit() {
         },
         variant: "outline",
       });
+    } else if (mode === "waiting" && task.checkpointType === "workflow_completed") {
+      actions.push({
+        label: "进入章节执行",
+        onClick: openChapterExecution,
+        variant: "default",
+      });
     } else if (mode === "action_required" && task.checkpointType === "replan_required") {
       actions.push({
         label: "打开质量修复",
@@ -992,7 +1007,10 @@ export default function NovelEdit() {
           disabled: cancelAutoDirectorMutation.isPending,
         });
       }
-    } else if (task.status === "waiting_approval") {
+    } else if (
+      task.status === "waiting_approval"
+      || (task.status === "succeeded" && task.checkpointType === "workflow_completed")
+    ) {
       actions.push({
         label: "完成并退出",
         onClick: dismissTakeover,
@@ -1158,7 +1176,7 @@ export default function NovelEdit() {
         onClick: openQualityRepair,
         variant: "outline",
       });
-    } else if (task.checkpointType === "front10_ready") {
+    } else if (task.checkpointType === "front10_ready" || task.checkpointType === "workflow_completed") {
       actions.push({
         label: "进入章节执行",
         onClick: openChapterExecution,
